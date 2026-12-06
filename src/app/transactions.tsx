@@ -1,3 +1,7 @@
+import * as Clipboard from "expo-clipboard";
+import * as DocumentPicker from "expo-document-picker";
+import * as Haptics from "expo-haptics";
+import * as Location from "expo-location";
 import { router } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -27,13 +31,22 @@ const filters: { value: Filter; label: string }[] = [
   { value: "all", label: "Semua" },
   { value: "income", label: "Pemasukan" },
   { value: "expense", label: "Pengeluaran" },
-  { value: "transfer", label: "Transfer" },
 ];
+
+// Tipe metadata perangkat (Lampiran Bukti & Koordinat GPS) per transaksi
+interface DeviceAttachmentMeta {
+  receipt?: DocumentPicker.DocumentPickerAsset;
+  coords?: {
+    latitude: number;
+    longitude: number;
+    accuracy: number | null;
+  };
+}
 
 export default function TransactionsScreen() {
   const { user, signOut } = useAuth();
 
-  // State Transaksi Cloud (Supabase)
+  // State Transaksi Cloud (Modul 4 - Supabase)
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
   const [loadingTx, setLoadingTx] = useState<boolean>(true);
@@ -45,6 +58,17 @@ export default function TransactionsScreen() {
   const [amount, setAmount] = useState<string>("");
   const [txType, setTxType] = useState<TransactionType>("expense");
   const [submitting, setSubmitting] = useState<boolean>(false);
+
+  // State Native Device Access (Modul 5)
+  const [receiptFile, setReceiptFile] =
+    useState<DocumentPicker.DocumentPickerAsset | null>(null);
+  const [txLocation, setTxLocation] = useState<Location.LocationObject | null>(
+    null,
+  );
+  const [loadingLocation, setLoadingLocation] = useState<boolean>(false);
+  const [deviceMetaMap, setDeviceMetaMap] = useState<
+    Record<string, DeviceAttachmentMeta>
+  >({});
 
   // State API Kurs (Modul 3)
   const [exchangeRate, setExchangeRate] = useState<ExchangeRateResponse | null>(
@@ -70,7 +94,7 @@ export default function TransactionsScreen() {
     loadExchangeRate();
   }, []);
 
-  // 2. READ DATA DARI SUPABASE CLOUD (SELECT + RLS)
+  // 2. READ DATA DARI SUPABASE CLOUD (SELECT + RLS - MODUL 4)
   const fetchTransactions = useCallback(async () => {
     if (!user) return;
     try {
@@ -82,13 +106,12 @@ export default function TransactionsScreen() {
 
       if (error) throw error;
 
-      // Map data Supabase ke tipe Transaction aplikasi Anda
       const formatted: Transaction[] = (data || []).map((row: any) => ({
         id: row.id,
         title: row.title,
         amount: Number(row.amount),
         type: row.type as TransactionType,
-        category: row.category || "Umum",
+        category: row.category || "Lainnya",
         date: new Date(row.created_at).toLocaleDateString("id-ID"),
       }));
 
@@ -105,19 +128,88 @@ export default function TransactionsScreen() {
     fetchTransactions();
   }, [fetchTransactions]);
 
-  // Pull-to-refresh handler
   const onRefresh = () => {
     setRefreshing(true);
     fetchTransactions();
   };
 
-  // 3. CREATE DATA KE SUPABASE CLOUD (INSERT + OPTIMISTIC UI)
+  // 3A. DEVICE ACCESS: PILIH DOKUMEN STRUK (expo-document-picker)
+  const handlePickReceipt = async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        copyToCacheDirectory: true,
+      });
+
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        setReceiptFile(result.assets[0]);
+        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      }
+    } catch {
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      Alert.alert("Gagal", "Tidak dapat membuka pemilih dokumen perangkat.");
+    }
+  };
+
+  // 3B. DEVICE ACCESS: AMBIL KOORDINAT LOKASI GPS (expo-location)
+  const handleGetLocation = async () => {
+    try {
+      setLoadingLocation(true);
+      const { status } = await Location.requestForegroundPermissionsAsync();
+
+      if (status !== "granted") {
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        Alert.alert(
+          "Izin Ditolak",
+          "Aktifkan izin lokasi di pengaturan perangkat untuk menyematkan lokasi transaksi.",
+        );
+        return;
+      }
+
+      const currentLocation = await Location.getCurrentPositionAsync({});
+      setTxLocation(currentLocation);
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    } catch {
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      Alert.alert("Gagal", "Gagal mendapatkan koordinat GPS saat ini.");
+    } finally {
+      setLoadingLocation(false);
+    }
+  };
+
+  // 3C. DEVICE ACCESS TAMBAHAN: SALIN RINGKASAN KE CLIPBOARD (expo-clipboard + expo-haptics)
+  const handleCopyTransaction = async (transaction: Transaction) => {
+    const meta = deviceMetaMap[transaction.id];
+    const lines = [
+      `Transaksi: ${transaction.title}`,
+      `Nominal: ${formatRupiah(transaction.amount)} (${transaction.type === "income" ? "Pemasukan" : "Pengeluaran"})`,
+      `Tanggal: ${transaction.date}`,
+    ];
+
+    if (meta?.receipt) {
+      lines.push(`Bukti Struk: ${meta.receipt.name}`);
+    }
+    if (meta?.coords) {
+      lines.push(
+        `Lokasi GPS: ${meta.coords.latitude.toFixed(5)}, ${meta.coords.longitude.toFixed(5)}`,
+      );
+    }
+
+    await Clipboard.setStringAsync(lines.join("\n"));
+    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    Alert.alert(
+      "Tersalin",
+      "Ringkasan transaksi berhasil disalin ke clipboard.",
+    );
+  };
+
+  // 4. CREATE DATA KE SUPABASE CLOUD + SIMPAN METADATA DEVICE
   const handleAddTransaction = async () => {
     if (!user) return;
     const cleanTitle = title.trim();
     const numericAmount = Number(amount);
 
     if (!cleanTitle || isNaN(numericAmount) || numericAmount <= 0) {
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Alert.alert(
         "Input Tidak Valid",
         "Masukkan judul dan nominal yang benar.",
@@ -125,21 +217,42 @@ export default function TransactionsScreen() {
       return;
     }
 
-    // Optimistic UI: tampilkan langsung di layar sebelum server selesai merespons
     const tempId = `temp-${Date.now()}`;
+    const currentReceipt = receiptFile;
+    const currentLocation = txLocation;
+
     const optimisticItem: Transaction = {
       id: tempId,
       title: cleanTitle,
       amount: numericAmount,
       type: txType,
-      category: "Umum",
+      category: "Lainnya",
       date: new Date().toLocaleDateString("id-ID"),
     };
+
+    // Simpan lampiran bukti & GPS untuk ID transaksi sementara
+    if (currentReceipt || currentLocation) {
+      setDeviceMetaMap((prev) => ({
+        ...prev,
+        [tempId]: {
+          receipt: currentReceipt ?? undefined,
+          coords: currentLocation
+            ? {
+                latitude: currentLocation.coords.latitude,
+                longitude: currentLocation.coords.longitude,
+                accuracy: currentLocation.coords.accuracy,
+              }
+            : undefined,
+        },
+      }));
+    }
 
     const previousTransactions = [...transactions];
     setTransactions([optimisticItem, ...transactions]);
     setTitle("");
     setAmount("");
+    setReceiptFile(null);
+    setTxLocation(null);
 
     try {
       setSubmitting(true);
@@ -150,7 +263,7 @@ export default function TransactionsScreen() {
             title: cleanTitle,
             amount: numericAmount,
             type: txType,
-            user_id: user.id, // Mengaitkan dengan user yang login (RLS)
+            user_id: user.id,
           },
         ])
         .select()
@@ -158,8 +271,20 @@ export default function TransactionsScreen() {
 
       if (error) throw error;
 
-      // Ganti item sementara dengan data asli dari database (ID UUID asli)
+      // Getaran sukses dari motor haptic perangkat
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+
       if (data) {
+        // Pindahkan metadata device dari tempId ke UUID asli dari Supabase
+        if (currentReceipt || currentLocation) {
+          setDeviceMetaMap((prev) => {
+            const updated = { ...prev };
+            updated[data.id] = updated[tempId];
+            delete updated[tempId];
+            return updated;
+          });
+        }
+
         setTransactions((prev) =>
           prev.map((item) =>
             item.id === tempId
@@ -168,7 +293,7 @@ export default function TransactionsScreen() {
                   title: data.title,
                   amount: Number(data.amount),
                   type: data.type as TransactionType,
-                  category: data.category || "Umum",
+                  category: data.category || "Lainnya",
                   date: new Date(data.created_at).toLocaleDateString("id-ID"),
                 }
               : item,
@@ -176,7 +301,7 @@ export default function TransactionsScreen() {
         );
       }
     } catch (err: any) {
-      // Rollback jika gagal menyimpan ke cloud
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setTransactions(previousTransactions);
       Alert.alert(
         "Gagal Menyimpan",
@@ -187,7 +312,6 @@ export default function TransactionsScreen() {
     }
   };
 
-  // Filter lokal berdasarkan tab yang dipilih
   const visibleTransactions =
     filter === "all"
       ? transactions
@@ -218,7 +342,7 @@ export default function TransactionsScreen() {
           <Text style={styles.title}>Transaksi</Text>
           <Text style={styles.subtitle}>Akun: {callsign}</Text>
           <Text style={[styles.demoLabel, { color: "#15803D" }]}>
-            Terhubung ke Supabase Cloud (RLS Aktif)
+            Cloud Sync + Native Device Access
           </Text>
         </View>
 
@@ -277,7 +401,7 @@ export default function TransactionsScreen() {
         )}
       </View>
 
-      {/* --- FORM TAMBAH TRANSAKSI CLOUD (INSERT SUPABASE) --- */}
+      {/* --- FORM TAMBAH TRANSAKSI + FITUR DEVICE ACCESS (MODUL 5) --- */}
       <View
         style={{
           backgroundColor: "#FFFFFF",
@@ -336,38 +460,163 @@ export default function TransactionsScreen() {
         />
 
         {/* Pilihan Tipe Transaksi */}
-        <View style={{ flexDirection: "row", gap: 8, marginBottom: 12 }}>
-          {(["expense", "income", "transfer"] as TransactionType[]).map(
-            (typeOption) => (
-              <Pressable
-                key={typeOption}
-                onPress={() => setTxType(typeOption)}
+        <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>
+          {(["expense", "income"] as TransactionType[]).map((typeOption) => (
+            <Pressable
+              key={typeOption}
+              onPress={() => setTxType(typeOption)}
+              style={{
+                flex: 1,
+                paddingVertical: 8,
+                borderRadius: 8,
+                alignItems: "center",
+                backgroundColor: txType === typeOption ? "#15803D" : "#F1F5F9",
+              }}
+            >
+              <Text
                 style={{
-                  flex: 1,
-                  paddingVertical: 8,
-                  borderRadius: 8,
-                  alignItems: "center",
-                  backgroundColor:
-                    txType === typeOption ? "#15803D" : "#F1F5F9",
+                  fontSize: 12,
+                  fontWeight: "600",
+                  color: txType === typeOption ? "#FFFFFF" : "#475569",
                 }}
               >
+                {typeOption === "expense" ? "Pengeluaran" : "Pemasukan"}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
+        {/* Tombol Native Device Access: Document Picker & Location GPS */}
+        <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>
+          <Pressable
+            onPress={handlePickReceipt}
+            disabled={submitting}
+            style={{
+              flex: 1,
+              backgroundColor: "#EFF6FF",
+              borderWidth: 1,
+              borderColor: "#BFDBFE",
+              paddingVertical: 9,
+              paddingHorizontal: 10,
+              borderRadius: 8,
+              alignItems: "center",
+            }}
+          >
+            <Text style={{ color: "#1D4ED8", fontWeight: "700", fontSize: 12 }}>
+              {receiptFile ? "Ganti Bukti Struk" : "+ Lampirkan Struk"}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={handleGetLocation}
+            disabled={submitting || loadingLocation}
+            style={{
+              flex: 1,
+              backgroundColor: "#F0FDF4",
+              borderWidth: 1,
+              borderColor: "#BBF7D0",
+              paddingVertical: 9,
+              paddingHorizontal: 10,
+              borderRadius: 8,
+              alignItems: "center",
+            }}
+          >
+            <Text style={{ color: "#15803D", fontWeight: "700", fontSize: 12 }}>
+              {loadingLocation
+                ? "Mencari GPS..."
+                : txLocation
+                  ? "Perbarui Lokasi"
+                  : "+ Tag Lokasi GPS"}
+            </Text>
+          </Pressable>
+        </View>
+
+        {/* Conditional Rendering Hasil Document Picker */}
+        {receiptFile && (
+          <View
+            style={{
+              backgroundColor: "#F8FAFC",
+              padding: 10,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: "#CBD5E1",
+              marginBottom: 8,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <Text
+                style={{ fontSize: 12, fontWeight: "700", color: "#0F172A" }}
+              >
+                Bukti Terlampir: {receiptFile.name}
+              </Text>
+              <Pressable onPress={() => setReceiptFile(null)}>
                 <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: "600",
-                    color: txType === typeOption ? "#FFFFFF" : "#475569",
-                  }}
+                  style={{ fontSize: 11, color: "#DC2626", fontWeight: "700" }}
                 >
-                  {typeOption === "expense"
-                    ? "Keluar"
-                    : typeOption === "income"
-                      ? "Masuk"
-                      : "Transfer"}
+                  Hapus
                 </Text>
               </Pressable>
-            ),
-          )}
-        </View>
+            </View>
+            <Text style={{ fontSize: 11, color: "#64748B", marginTop: 2 }}>
+              Ukuran:{" "}
+              {receiptFile.size
+                ? `${(receiptFile.size / 1024).toFixed(1)} KB`
+                : "Tidak diketahui"}{" "}
+              | Tipe: {receiptFile.mimeType ?? "Dokumen"}
+            </Text>
+          </View>
+        )}
+
+        {/* Conditional Rendering Hasil Location/GPS */}
+        {txLocation && (
+          <View
+            style={{
+              backgroundColor: "#F8FAFC",
+              padding: 10,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: "#CBD5E1",
+              marginBottom: 10,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <Text
+                style={{ fontSize: 12, fontWeight: "700", color: "#0F172A" }}
+              >
+                Koordinat GPS Tersemat
+              </Text>
+              <Pressable onPress={() => setTxLocation(null)}>
+                <Text
+                  style={{ fontSize: 11, color: "#DC2626", fontWeight: "700" }}
+                >
+                  Hapus
+                </Text>
+              </Pressable>
+            </View>
+            <Text style={{ fontSize: 11, color: "#475569", marginTop: 2 }}>
+              Lat: {txLocation.coords.latitude.toFixed(6)} | Lon:{" "}
+              {txLocation.coords.longitude.toFixed(6)}
+            </Text>
+            <Text style={{ fontSize: 11, color: "#64748B" }}>
+              Akurasi:{" "}
+              {txLocation.coords.accuracy
+                ? `${txLocation.coords.accuracy.toFixed(1)} meter`
+                : "-"}
+            </Text>
+          </View>
+        )}
 
         <Pressable
           onPress={handleAddTransaction}
@@ -414,7 +663,7 @@ export default function TransactionsScreen() {
         Daftar Transaksi ({visibleTransactions.length})
       </Text>
 
-      {/* DAFTAR TRANSAKSI DARI SUPABASE */}
+      {/* DAFTAR TRANSAKSI DARI SUPABASE + INFO LAMPIRAN DEVICE */}
       {loadingTx ? (
         <ActivityIndicator
           size="large"
@@ -437,18 +686,81 @@ export default function TransactionsScreen() {
           </Text>
         </View>
       ) : (
-        visibleTransactions.map((transaction) => (
-          <TransactionItem
-            key={transaction.id}
-            transaction={transaction}
-            onPress={() =>
-              router.push({
-                pathname: "/transaction/[id]",
-                params: { id: transaction.id },
-              })
-            }
-          />
-        ))
+        visibleTransactions.map((transaction) => {
+          const meta = deviceMetaMap[transaction.id];
+          return (
+            <View key={transaction.id} style={{ marginBottom: 4 }}>
+              <TransactionItem
+                transaction={transaction}
+                onPress={() =>
+                  router.push({
+                    pathname: "/transaction/[id]",
+                    params: { id: transaction.id },
+                  })
+                }
+              />
+
+              {/* Baris Info Lampiran Device & Tombol Salin Clipboard */}
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  marginHorizontal: 20,
+                  marginTop: -6,
+                  marginBottom: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 6,
+                  backgroundColor: "#F1F5F9",
+                  borderBottomLeftRadius: 10,
+                  borderBottomRightRadius: 10,
+                }}
+              >
+                <View style={{ flex: 1, paddingRight: 8 }}>
+                  {meta?.receipt ? (
+                    <Text
+                      numberOfLines={1}
+                      style={{ fontSize: 11, color: "#1D4ED8" }}
+                    >
+                      Struk: {meta.receipt.name}
+                    </Text>
+                  ) : null}
+                  {meta?.coords ? (
+                    <Text style={{ fontSize: 11, color: "#15803D" }}>
+                      GPS: {meta.coords.latitude.toFixed(4)},{" "}
+                      {meta.coords.longitude.toFixed(4)}
+                    </Text>
+                  ) : null}
+                  {!meta?.receipt && !meta?.coords ? (
+                    <Text style={{ fontSize: 11, color: "#64748B" }}>
+                      Tanpa lampiran perangkat
+                    </Text>
+                  ) : null}
+                </View>
+
+                <Pressable
+                  onPress={() => handleCopyTransaction(transaction)}
+                  style={{
+                    backgroundColor: "#E2E8F0",
+                    paddingHorizontal: 10,
+                    paddingVertical: 4,
+                    borderRadius: 6,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: "700",
+                      color: "#334155",
+                    }}
+                  >
+                    Salin
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          );
+        })
       )}
     </ScrollView>
   );
