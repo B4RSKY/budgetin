@@ -453,3 +453,122 @@ export default function ReportsScreen() {
           <ActivityIndicator size="small" color="#15803D" />
         ) : categoryEntries.length === 0 ? (
           <View style={styles.emptyCategoryCard}>
+            <Text style={styles.emptyMissionText}>
+              Belum ada data pengeluaran pada periode ini.
+            </Text>
+          </View>
+        ) : (
+          categoryEntries.map(([category, amount], index) =>
+            renderCategoryCard(category, amount, index)
+          )
+        )}
+      </View>
+
+      <View style={styles.sectionHeaderRow}>
+        <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>
+          Target & Misi Keuangan
+        </Text>
+        <View style={styles.pointsBadge}>
+          <Text style={styles.pointsBadgeText}>{earnedPoints} Poin</Text>
+        </View>
+      </View>
+
+      <View style={styles.missionFormCard}>
+        <TextInput
+          style={styles.missionInput}
+          placeholder="Tulis target hemat baru (misal: Tanpa jajan kopi)"
+          placeholderTextColor="#94A3B8"
+          value={missionTitle}
+          onChangeText={setMissionTitle}
+        />
+        <View style={styles.missionFormRow}>
+          <TextInput
+            style={[styles.missionInput, { flex: 1 }]}
+            placeholder="Poin (misal: 50)"
+            placeholderTextColor="#94A3B8"
+            keyboardType="numeric"
+            value={rewardPoints}
+            onChangeText={setRewardPoints}
+          />
+          <TouchableOpacity
+            style={[styles.addMissionButton, isSubmitting && { opacity: 0.6 }]}
+            onPress={handleCreateMission}
+            disabled={isSubmitting}
+          >
+            <Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />
+            <Text style={styles.addMissionButtonText}>
+              {isSubmitting ? "Menyimpan..." : "Tambah"}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <View style={styles.categoryList}>
+        {isMissionLoading ? (
+          <ActivityIndicator size="small" color="#15803D" />
+        ) : missions.length === 0 ? (
+          <Text style={styles.emptyMissionText}>
+            Belum ada target/misi. Tambahkan target pertamamu di atas.
+          </Text>
+        ) : (
+          missions.map((item) => {
+            const isCompleted = item.status === "completed";
+            return (
+              <View key={item.id} style={styles.missionCard}>
+                <TouchableOpacity
+                  style={styles.missionLeft}
+                  onPress={() => handleToggleMission(item)}
+                >
+                  <Ionicons
+                    name={isCompleted ? "checkbox" : "square-outline"}
+                    size={22}
+                    color={isCompleted ? "#15803D" : "#64748B"}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={[
+                        styles.missionTitle,
+                        isCompleted && styles.missionTitleCompleted,
+                      ]}
+                    >
+                      {item.title}
+                    </Text>
+                    <Text style={styles.missionMeta}>
+                      +{item.reward_points} poin •{" "}
+                      {isCompleted ? "Completed" : "Pending"}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.deleteMissionButton}
+                  onPress={() => handleDeleteMission(item.id)}
+                >
+                  <Ionicons name="trash-outline" size={18} color="#DC2626" />
+                </TouchableOpacity>
+              </View>
+            );
+          })
+        )}
+      </View>
+
+      <Text
+        style={{
+          fontSize: 11,
+          color: "#94A3B8",
+          textAlign: "center",
+          marginBottom: 8,
+        }}
+      >
+        Perangkat: {Device.brand ?? "Mobile"} {Device.modelName ?? "Device"} ({Device.osName ?? "OS"})
+      </Text>
+
+      <Pressable
+        style={styles.actionButton}
+        onPress={() => router.push("/transactions")}
+      >
+        <Text style={styles.actionButtonText}>Lihat Detail Transaksi ➔</Text>
+      </Pressable>
+    </ScrollView>
+  );
+}
