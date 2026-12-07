@@ -1,72 +1,104 @@
-import { useState, useEffect, useCallback } from "react";
+import { Ionicons } from "@expo/vector-icons";
+import * as Clipboard from "expo-clipboard";
+import * as Device from "expo-device";
+import * as Haptics from "expo-haptics";
+import { useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  RefreshControl,
   ScrollView,
   Text,
-  View,
-  TouchableOpacity,
-  Pressable,
-  ActivityIndicator,
   TextInput,
-  Alert,
+  TouchableOpacity,
+  View,
 } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
 
-import { demoTransactions } from "../data/demoData";
-import { formatRupiah } from "../utils/currency";
-import { styles } from "../styles/reportsStyles";
-import { fetchExchangeRate } from "../services/currencyService";
+import { useAuth } from "../context/AuthContext";
 import { supabase } from "../lib/supabase";
+import { fetchExchangeRate } from "../services/currencyService";
 import {
-  fetchUserStatTargets,
   createUserStatTarget,
-  toggleStatTargetStatus,
   deleteStatTargetById,
+  fetchUserStatTargets,
+  toggleStatTargetStatus,
 } from "../services/statTargetService";
+import { styles } from "../styles/reportsStyles";
+import { Transaction, TransactionType } from "../types/finance";
 import { StatTarget } from "../types/statTarget";
+import { formatRupiah } from "../utils/currency";
+
+interface CloudTransaction extends Transaction {
+  createdAtRaw: string;
+}
 
 export default function ReportsScreen() {
   const router = useRouter();
+  const { user } = useAuth();
 
   const [selectedPeriod, setSelectedPeriod] = useState<"all" | "month" | "week">("all");
-  const [incomeTotal, setIncomeTotal] = useState<number>(0);
-  const [expenseTotal, setExpenseTotal] = useState<number>(0);
-  const [filteredList, setFilteredList] = useState(demoTransactions);
-  const [usdRate, setUsdRate] = useState<number | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [transactions, setTransactions] = useState<CloudTransaction[]>([]);
+  const [loadingTx, setLoadingTx] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
 
-  // State CRUD Supabase (Demo Modul 4 - Tabel missions)
-  const [userId, setUserId] = useState<string | null>(null);
+  const [usdRate, setUsdRate] = useState<number | null>(null);
+  const [isLoadingRate, setIsLoadingRate] = useState<boolean>(true);
+
   const [missions, setMissions] = useState<StatTarget[]>([]);
   const [isMissionLoading, setIsMissionLoading] = useState<boolean>(true);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [missionTitle, setMissionTitle] = useState<string>("");
   const [rewardPoints, setRewardPoints] = useState<string>("50");
 
-  useEffect(() => {
-    setIsLoading(true);
-    fetchExchangeRate("IDR")
-      .then((data) => {
-        setTimeout(() => {
-          setUsdRate(data.rates.USD ?? null);
-          setIsLoading(false);
-        }, 2000);
-      })
-      .catch((error) => {
-        console.log(error);
-        setTimeout(() => {
-          setIsLoading(false);
-        }, 2000);
-      });
+  const loadExchangeRate = useCallback(async () => {
+    setIsLoadingRate(true);
+    try {
+      const data = await fetchExchangeRate("IDR");
+      setUsdRate(data.rates.USD ?? null);
+    } catch (error) {
+      console.log("Gagal memuat kurs:", error);
+    } finally {
+      setIsLoadingRate(false);
+    }
   }, []);
+
+  const loadTransactions = useCallback(async () => {
+    if (!user) {
+      setLoadingTx(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("transactions")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (error) throw error;
+
+      const formatted: CloudTransaction[] = (data || []).map((row: any) => ({
+        id: row.id,
+        title: row.title,
+        amount: Number(row.amount),
+        type: row.type as TransactionType,
+        category: row.category || "Lainnya",
+        date: row.created_at,
+        createdAtRaw: row.created_at,
+      }));
+
+      setTransactions(formatted);
+    } catch (error) {
+      console.log("Gagal memuat transaksi statistik:", error);
+    } finally {
+      setLoadingTx(false);
+    }
+  }, [user]);
 
   const loadMissions = useCallback(async () => {
     setIsMissionLoading(true);
     try {
-      const { data } = await supabase.auth.getUser();
-      const uid = data?.user?.id ?? null;
-      setUserId(uid);
-
+      const uid = user?.id ?? null;
       const result = await fetchUserStatTargets(uid);
       setMissions(result);
     } catch (error) {
@@ -74,51 +106,129 @@ export default function ReportsScreen() {
     } finally {
       setIsMissionLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
+    loadExchangeRate();
+    loadTransactions();
     loadMissions();
-  }, [loadMissions]);
+  }, [loadExchangeRate, loadTransactions, loadMissions]);
 
-  useEffect(() => {
-    const filtered = demoTransactions.filter((item) => {
-      if (selectedPeriod === "week") return item.date >= "2026-10-03";
-      if (selectedPeriod === "month") return item.date >= "2026-10-01";
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await Promise.all([loadTransactions(), loadMissions(), loadExchangeRate()]);
+    setRefreshing(false);
+  };
+
+  const {
+    incomeTotal,
+    expenseTotal,
+    netBalance,
+    categoryEntries,
+    transactionCount,
+    savingsRate,
+  } = useMemo(() => {
+    const now = new Date();
+    const startOfWeek = new Date(now);
+    startOfWeek.setDate(now.getDate() - 7);
+
+    const filtered = transactions.filter((item) => {
+      const txDate = new Date(item.createdAtRaw);
+      if (isNaN(txDate.getTime())) return true;
+
+      if (selectedPeriod === "week") {
+        return txDate >= startOfWeek;
+      }
+      if (selectedPeriod === "month") {
+        return (
+          txDate.getMonth() === now.getMonth() &&
+          txDate.getFullYear() === now.getFullYear()
+        );
+      }
       return true;
     });
 
     let income = 0;
     let expense = 0;
+    const categories: Record<string, number> = {};
 
     filtered.forEach((item) => {
-      if (item.type === "income") income += item.amount;
-      if (item.type === "expense") expense += item.amount;
+      if (item.type === "income") {
+        income += item.amount;
+      } else if (item.type === "expense") {
+        expense += item.amount;
+        const catName = item.category || "Lainnya";
+        categories[catName] = (categories[catName] || 0) + item.amount;
+      }
     });
 
-    setIncomeTotal(income);
-    setExpenseTotal(expense);
-    setFilteredList(filtered);
-  }, [selectedPeriod]);
+    const sortedCategories = Object.entries(categories).sort(
+      ([, a], [, b]) => b - a
+    );
 
-  const netBalance = incomeTotal - expenseTotal;
+    const balance = income - expense;
+    const rate =
+      income > 0 ? Math.max(0, Math.round(((income - expense) / income) * 100)) : 0;
+
+    return {
+      incomeTotal: income,
+      expenseTotal: expense,
+      netBalance: balance,
+      categoryEntries: sortedCategories,
+      transactionCount: filtered.length,
+      savingsRate: rate,
+    };
+  }, [transactions, selectedPeriod]);
+
   const netBalanceUSD = usdRate ? (netBalance * usdRate).toFixed(2) : null;
-
-  const expenseCategories: Record<string, number> = {};
-  for (let i = 0; i < filteredList.length; i++) {
-    const item = filteredList[i];
-    if (item.type === "expense") {
-      expenseCategories[item.category] =
-        (expenseCategories[item.category] || 0) + item.amount;
-    }
-  }
-
-  const categoryEntries = Object.entries(expenseCategories).sort(
-    ([, a], [, b]) => b - a
-  );
+  const totalCashflow = incomeTotal + expenseTotal;
+  const incomeRatio =
+    totalCashflow > 0 ? Math.round((incomeTotal / totalCashflow) * 100) : 50;
+  const expenseRatio = totalCashflow > 0 ? 100 - incomeRatio : 50;
 
   const earnedPoints = missions
     .filter((m) => m.status === "completed")
     .reduce((sum, m) => sum + Number(m.reward_points || 0), 0);
+
+  const handleSelectPeriod = async (period: "all" | "month" | "week") => {
+    setSelectedPeriod(period);
+    await Haptics.selectionAsync();
+  };
+
+  const handleCopyReport = async () => {
+    try {
+      const periodLabel =
+        selectedPeriod === "all"
+          ? "Semua Waktu"
+          : selectedPeriod === "month"
+          ? "Bulan Ini"
+          : "7 Hari Terakhir";
+
+      const categoryText =
+        categoryEntries.length > 0
+          ? categoryEntries
+              .map(([cat, amt]) => `- ${cat}: ${formatRupiah(amt)}`)
+              .join("\n")
+          : "- Belum ada pengeluaran";
+
+      const reportText = [
+        `LAPORAN STATISTIK BUDGETIN`,
+        `Periode: ${periodLabel}`,
+        `Saldo Bersih: ${formatRupiah(netBalance)}`,
+        `Pemasukan: ${formatRupiah(incomeTotal)}`,
+        `Pengeluaran: ${formatRupiah(expenseTotal)}`,
+        `Rasio Hemat: ${savingsRate}%`,
+        `\nRincian Pengeluaran:\n${categoryText}`,
+        `\nPerangkat: ${Device.brand ?? "Mobile"} ${Device.modelName ?? "Device"}`,
+      ].join("\n");
+
+      await Clipboard.setStringAsync(reportText);
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Alert.alert("Berhasil Disalin", "Ringkasan statistik telah disalin ke clipboard.");
+    } catch {
+      Alert.alert("Gagal", "Tidak dapat menyalin laporan ke clipboard.");
+    }
+  };
 
   const handleCreateMission = async () => {
     const cleanTitle = missionTitle.trim();
@@ -137,11 +247,12 @@ export default function ReportsScreen() {
       setIsSubmitting(true);
       const created = await createUserStatTarget(
         { title: cleanTitle, reward_points: parsedPoints },
-        userId
+        user?.id ?? null
       );
       setMissions((prev) => [created, ...prev]);
       setMissionTitle("");
       setRewardPoints("50");
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (error: any) {
       Alert.alert("Gagal Menambah Misi", error?.message ?? "Terjadi kesalahan.");
     } finally {
@@ -154,11 +265,12 @@ export default function ReportsScreen() {
       const nextStatus = await toggleStatTargetStatus(
         item.id,
         item.status,
-        userId
+        user?.id ?? null
       );
       setMissions((prev) =>
         prev.map((m) => (m.id === item.id ? { ...m, status: nextStatus } : m))
       );
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch (error: any) {
       Alert.alert("Gagal Update Status", error?.message ?? "Terjadi kesalahan.");
     }
@@ -166,8 +278,9 @@ export default function ReportsScreen() {
 
   const handleDeleteMission = async (id: string) => {
     try {
-      await deleteStatTargetById(id, userId);
+      await deleteStatTargetById(id, user?.id ?? null);
       setMissions((prev) => prev.filter((m) => m.id !== id));
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     } catch (error: any) {
       Alert.alert("Gagal Menghapus Misi", error?.message ?? "Terjadi kesalahan.");
     }
@@ -179,10 +292,6 @@ export default function ReportsScreen() {
     } else {
       router.replace("/");
     }
-  };
-
-  const handleOpenTransactions = () => {
-    router.push("/transactions");
   };
 
   const renderCategoryCard = (category: string, amount: number, index: number) => {
@@ -220,6 +329,9 @@ export default function ReportsScreen() {
       style={styles.container}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
+      refreshControl={
+        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+      }
     >
       <View style={styles.headerArea}>
         <TouchableOpacity style={styles.backButton} onPress={handleGoBack}>
@@ -231,13 +343,24 @@ export default function ReportsScreen() {
           <Text style={styles.headerTitle}>Statistik Keuangan</Text>
         </View>
 
-        <View style={{ width: 32 }} />
+        <TouchableOpacity
+          onPress={handleCopyReport}
+          style={{
+            backgroundColor: "#DCFCE7",
+            padding: 8,
+            borderRadius: 8,
+            borderWidth: 1,
+            borderColor: "#86EFAC",
+          }}
+        >
+          <Ionicons name="copy-outline" size={18} color="#15803D" />
+        </TouchableOpacity>
       </View>
 
       <View style={styles.filterContainer}>
         <TouchableOpacity
           style={[styles.filterTab, selectedPeriod === "all" && styles.activeFilterTab]}
-          onPress={() => setSelectedPeriod("all")}
+          onPress={() => handleSelectPeriod("all")}
         >
           <Text style={[styles.filterText, selectedPeriod === "all" && styles.activeFilterText]}>
             Semua
@@ -246,7 +369,7 @@ export default function ReportsScreen() {
 
         <TouchableOpacity
           style={[styles.filterTab, selectedPeriod === "month" && styles.activeFilterTab]}
-          onPress={() => setSelectedPeriod("month")}
+          onPress={() => handleSelectPeriod("month")}
         >
           <Text style={[styles.filterText, selectedPeriod === "month" && styles.activeFilterText]}>
             Bulan Ini
@@ -255,23 +378,29 @@ export default function ReportsScreen() {
 
         <TouchableOpacity
           style={[styles.filterTab, selectedPeriod === "week" && styles.activeFilterTab]}
-          onPress={() => setSelectedPeriod("week")}
+          onPress={() => handleSelectPeriod("week")}
         >
           <Text style={[styles.filterText, selectedPeriod === "week" && styles.activeFilterText]}>
-            Minggu Ini
+            7 Hari Terakhir
           </Text>
         </TouchableOpacity>
       </View>
 
       <View style={styles.bannerCard}>
-        <Text style={styles.bannerLabel}>Total Saldo Saat Ini</Text>
+        <View style={styles.bannerTopRow}>
+          <Text style={styles.bannerLabel}>Selisih Bersih ({transactionCount} Transaksi)</Text>
+          <View style={styles.savingsBadge}>
+            <Text style={styles.savingsBadgeText}>Rasio Hemat {savingsRate}%</Text>
+          </View>
+        </View>
+
         <Text style={styles.bannerAmount}>{formatRupiah(netBalance)}</Text>
 
-        {isLoading ? (
+        {isLoadingRate ? (
           <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 8 }}>
             <ActivityIndicator size="small" color="#DCFCE7" />
             <Text style={[styles.bannerConvertedAmount, { marginBottom: 0, marginLeft: 8 }]}>
-              Loading kurs USD...
+              Memuat kurs USD...
             </Text>
           </View>
         ) : (
@@ -281,7 +410,9 @@ export default function ReportsScreen() {
         )}
 
         <Text style={styles.bannerDescription}>
-          {netBalance >= 0 ? "Kondisi Keuangan Stabil" : "Pengeluaran Melebihi Pemasukan"}
+          {netBalance >= 0
+            ? "Kondisi Keuangan Stabil • Pemasukan mencukupi"
+            : "Perhatian • Pengeluaran melebihi pemasukan"}
         </Text>
       </View>
 
@@ -303,105 +434,22 @@ export default function ReportsScreen() {
         </View>
       </View>
 
+      <View style={styles.ratioCard}>
+        <View style={styles.ratioHeader}>
+          <Text style={styles.ratioTitle}>Perbandingan Arus Kas</Text>
+          <Text style={styles.ratioSubtitle}>
+            Masuk {incomeRatio}% • Keluar {expenseRatio}%
+          </Text>
+        </View>
+        <View style={styles.ratioBarContainer}>
+          <View style={[styles.ratioBarIncome, { flex: Math.max(incomeRatio, 5) }]} />
+          <View style={[styles.ratioBarExpense, { flex: Math.max(expenseRatio, 5) }]} />
+        </View>
+      </View>
+
       <Text style={styles.sectionTitle}>Pengeluaran per Kategori</Text>
       <View style={styles.categoryList}>
-        {categoryEntries.map(([category, amount], index) =>
-          renderCategoryCard(category, amount, index)
-        )}
-      </View>
-
-      {/* Bagian CRUD Target & Misi Keuangan (Supabase Modul 4) */}
-      <View style={styles.sectionHeaderRow}>
-        <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>
-          Target & Misi Keuangan
-        </Text>
-        <View style={styles.pointsBadge}>
-          <Text style={styles.pointsBadgeText}>{earnedPoints} Poin</Text>
-        </View>
-      </View>
-
-      <View style={styles.missionFormCard}>
-        <TextInput
-          style={styles.missionInput}
-          placeholder="Tulis target hemat baru (misal: Tanpa jajan kopi)"
-          placeholderTextColor="#94A3B8"
-          value={missionTitle}
-          onChangeText={setMissionTitle}
-        />
-        <View style={styles.missionFormRow}>
-          <TextInput
-            style={[styles.missionInput, { flex: 1 }]}
-            placeholder="Poin (misal: 50)"
-            placeholderTextColor="#94A3B8"
-            keyboardType="numeric"
-            value={rewardPoints}
-            onChangeText={setRewardPoints}
-          />
-          <TouchableOpacity
-            style={[styles.addMissionButton, isSubmitting && { opacity: 0.6 }]}
-            onPress={handleCreateMission}
-            disabled={isSubmitting}
-          >
-            <Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />
-            <Text style={styles.addMissionButtonText}>
-              {isSubmitting ? "Menyimpan..." : "Tambah"}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      <View style={styles.categoryList}>
-        {isMissionLoading ? (
+        {loadingTx ? (
           <ActivityIndicator size="small" color="#15803D" />
-        ) : missions.length === 0 ? (
-          <Text style={styles.emptyMissionText}>
-            Belum ada target/misi. Tambahkan target pertamamu di atas.
-          </Text>
-        ) : (
-          missions.map((item) => {
-            const isCompleted = item.status === "completed";
-            return (
-              <View key={item.id} style={styles.missionCard}>
-                <TouchableOpacity
-                  style={styles.missionLeft}
-                  onPress={() => handleToggleMission(item)}
-                >
-                  <Ionicons
-                    name={isCompleted ? "checkbox" : "square-outline"}
-                    size={22}
-                    color={isCompleted ? "#15803D" : "#64748B"}
-                  />
-                  <View style={{ flex: 1 }}>
-                    <Text
-                      style={[
-                        styles.missionTitle,
-                        isCompleted && styles.missionTitleCompleted,
-                      ]}
-                    >
-                      {item.title}
-                    </Text>
-                    <Text style={styles.missionMeta}>
-                      +{item.reward_points} poin •{" "}
-                      {isCompleted ? "Completed" : "Pending"}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.deleteMissionButton}
-                  onPress={() => handleDeleteMission(item.id)}
-                >
-                  <Ionicons name="trash-outline" size={18} color="#DC2626" />
-                </TouchableOpacity>
-              </View>
-            );
-          })
-        )}
-      </View>
-
-      <Pressable style={styles.actionButton} onPress={handleOpenTransactions}>
-        <Text style={styles.actionButtonText}>Lihat Detail Transaksi ➔</Text>
-      </Pressable>
-    </ScrollView>
-  );
-}
+        ) : categoryEntries.length === 0 ? (
+          <View style={styles.emptyCategoryCard}>

@@ -6,6 +6,7 @@ import {
   Alert,
   Image,
   Pressable,
+  RefreshControl,
   SafeAreaView,
   ScrollView,
   StatusBar,
@@ -13,20 +14,75 @@ import {
   View,
 } from "react-native";
 
-import {
-  demoProfile,
-  demoTransactions,
-  getBalance,
-  getTotalExpense,
-  getTotalIncome,
-} from "../data/demoData";
+import { useAuth } from "../context/AuthContext";
+import { supabase } from "../lib/supabase";
+import type { ExchangeRateResponse, Transaction, TransactionType } from "../types/finance";
 
-import { styles } from "../styles/HomeStyle";
 import { fetchExchangeRate } from "../services/currencyService";
-import type { ExchangeRateResponse } from "../types/finance";
+import { styles } from "../styles/HomeStyle";
 
 export default function HomeScreen() {
   const [showBalance, setShowBalance] = useState(true);
+  const { user } = useAuth();
+
+  // Mengambil transaksi milik pengguna yang sedang login dari Supabase.
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [loadingTransactions, setLoadingTransactions] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [transactionError, setTransactionError] = useState<string | null>(null);
+
+  const loadTransactions = useCallback(async (): Promise<void> => {
+    if (!user) {
+      setTransactions([]);
+      setLoadingTransactions(false);
+      setRefreshing(false);
+      return;
+    }
+
+    try {
+      setTransactionError(null);
+      const { data, error } = await supabase
+        .from("transactions")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (error) throw error;
+
+      const formatted: Transaction[] = (data ?? []).map((row: any) => ({
+        id: String(row.id),
+        title: row.title,
+        amount: Number(row.amount),
+        type: row.type as TransactionType,
+        category: row.category || "Umum",
+        date: row.created_at,
+      }));
+
+      setTransactions(formatted);
+    } catch (error: any) {
+      setTransactionError(error?.message || "Gagal memuat transaksi dari Supabase.");
+    } finally {
+      setLoadingTransactions(false);
+      setRefreshing(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    loadTransactions();
+  }, [loadTransactions]);
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    loadTransactions();
+  };
+
+  const income = transactions
+    .filter((item) => item.type === "income")
+    .reduce((total, item) => total + item.amount, 0);
+  const expense = transactions
+    .filter((item) => item.type === "expense")
+    .reduce((total, item) => total + item.amount, 0);
+  const balance = income - expense;
+  const recentTransactions = transactions.slice(0, 4);
 
   // State untuk menyimpan data API kurs pada Landing Page.
   const [exchangeRate, setExchangeRate] = useState<ExchangeRateResponse | null>(null);
@@ -53,9 +109,6 @@ export default function HomeScreen() {
     loadExchangeRate();
   }, [loadExchangeRate]);
 
-  const income = getTotalIncome();
-  const expense = getTotalExpense();
-  const balance = getBalance();
 
   const formatRupiah = (number: number) => {
     return new Intl.NumberFormat("id-ID", {
@@ -76,6 +129,9 @@ export default function HomeScreen() {
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+        }
       >
         {/* HEADER */}
         <View style={styles.header}>
@@ -90,7 +146,7 @@ export default function HomeScreen() {
             onPress={() =>
               Alert.alert(
                 "Profil Budgetin",
-                `${demoProfile.displayName}\n${demoProfile.email}`
+                `${user?.user_metadata?.callsign || "Pengguna"}\n${user?.email || "-"}`
               )
             }
           >
@@ -144,7 +200,7 @@ export default function HomeScreen() {
           </Text>
 
           <Text style={styles.balanceDescription}>
-            Saldo saat ini
+            {loadingTransactions ? "Memuat saldo..." : "Saldo saat ini"}
           </Text>
         </View>
 
@@ -272,8 +328,19 @@ export default function HomeScreen() {
         </View>
 
         <View style={styles.transactionContainer}>
-          {demoTransactions.length > 0 ? (
-            demoTransactions.map((transaction, index) => {
+          {loadingTransactions ? (
+            <ActivityIndicator size="small" color="#15803D" />
+          ) : transactionError ? (
+            <View>
+              <Text style={[styles.transactionCategory, { color: "#DC2626" }]}>
+                {transactionError}
+              </Text>
+              <Pressable onPress={loadTransactions} style={{ marginTop: 8 }}>
+                <Text style={styles.seeAll}>Coba muat ulang</Text>
+              </Pressable>
+            </View>
+          ) : recentTransactions.length > 0 ? (
+            recentTransactions.map((transaction, index) => {
               const isIncome = transaction.type === "income";
 
               return (
@@ -281,7 +348,7 @@ export default function HomeScreen() {
                   key={transaction.id}
                   style={[
                     styles.transactionItem,
-                    index === demoTransactions.length - 1 &&
+                    index === recentTransactions.length - 1 &&
                       styles.lastTransaction,
                   ]}
                 >

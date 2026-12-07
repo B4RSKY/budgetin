@@ -42,3 +42,13 @@ example
 # generated native folders
 /ios
 /android
+
+.env
+.env.*
+!.env.example
+node_modules/
+.expo/
+
+src.zip
+.claude/
+.vscode/
