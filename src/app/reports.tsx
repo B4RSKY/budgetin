@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import * as Device from "expo-device";
 import * as Haptics from "expo-haptics";
+import * as Location from "expo-location";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -51,6 +52,10 @@ export default function ReportsScreen() {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [missionTitle, setMissionTitle] = useState<string>("");
   const [rewardPoints, setRewardPoints] = useState<string>("50");
+
+  // 1 API Modul 5: Location
+  const [locationLabel, setLocationLabel] = useState<string | null>(null);
+  const [isLocating, setIsLocating] = useState<boolean>(false);
 
   const loadExchangeRate = useCallback(async () => {
     setIsLoadingRate(true);
@@ -118,6 +123,37 @@ export default function ReportsScreen() {
     setRefreshing(true);
     await Promise.all([loadTransactions(), loadMissions(), loadExchangeRate()]);
     setRefreshing(false);
+  };
+
+  const handleDetectLocation = async () => {
+    try {
+      setIsLocating(true);
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== "granted") {
+        Alert.alert("Izin Ditolak", "Izin akses lokasi dibutuhkan untuk menandai laporan.");
+        return;
+      }
+
+      const currentPos = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+
+      const [place] = await Location.reverseGeocodeAsync({
+        latitude: currentPos.coords.latitude,
+        longitude: currentPos.coords.longitude,
+      });
+
+      const cityText = place
+        ? `${place.district || place.subregion || place.city || "Lokasi Terdeteksi"}, ${place.region || ""}`
+        : `${currentPos.coords.latitude.toFixed(4)}, ${currentPos.coords.longitude.toFixed(4)}`;
+
+      setLocationLabel(cityText.replace(/,\s*$/, ""));
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch {
+      Alert.alert("Gagal Lokasi", "Pastikan GPS perangkat aktif lalu coba lagi.");
+    } finally {
+      setIsLocating(false);
+    }
   };
 
   const {
@@ -214,13 +250,16 @@ export default function ReportsScreen() {
       const reportText = [
         `LAPORAN STATISTIK BUDGETIN`,
         `Periode: ${periodLabel}`,
+        locationLabel ? `Lokasi: ${locationLabel}` : null,
         `Saldo Bersih: ${formatRupiah(netBalance)}`,
         `Pemasukan: ${formatRupiah(incomeTotal)}`,
         `Pengeluaran: ${formatRupiah(expenseTotal)}`,
         `Rasio Hemat: ${savingsRate}%`,
         `\nRincian Pengeluaran:\n${categoryText}`,
         `\nPerangkat: ${Device.brand ?? "Mobile"} ${Device.modelName ?? "Device"}`,
-      ].join("\n");
+      ]
+        .filter(Boolean)
+        .join("\n");
 
       await Clipboard.setStringAsync(reportText);
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -414,6 +453,31 @@ export default function ReportsScreen() {
             ? "Kondisi Keuangan Stabil • Pemasukan mencukupi"
             : "Perhatian • Pengeluaran melebihi pemasukan"}
         </Text>
+
+        <TouchableOpacity
+          onPress={handleDetectLocation}
+          disabled={isLocating}
+          style={{
+            marginTop: 12,
+            flexDirection: "row",
+            alignItems: "center",
+            alignSelf: "flex-start",
+            backgroundColor: "rgba(255, 255, 255, 0.18)",
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            borderRadius: 8,
+            gap: 6,
+          }}
+        >
+          <Ionicons name="location-outline" size={14} color="#FFFFFF" />
+          <Text style={{ fontSize: 12, color: "#FFFFFF", fontWeight: "600" }}>
+            {isLocating
+              ? "Mendeteksi lokasi GPS..."
+              : locationLabel
+              ? `Lokasi: ${locationLabel}`
+              : "Tandai Lokasi Laporan (GPS)"}
+          </Text>
+        </TouchableOpacity>
       </View>
 
       <View style={styles.statsGrid}>
@@ -481,6 +545,7 @@ export default function ReportsScreen() {
           value={missionTitle}
           onChangeText={setMissionTitle}
         />
+
         <View style={styles.missionFormRow}>
           <TextInput
             style={[styles.missionInput, { flex: 1 }]}
