@@ -51,7 +51,9 @@ function RootLayoutNav() {
           <Stack.Screen
             name="reports"
             options={{ title: "Statistik Keuangan" }}
+
           />
+          
         </Stack>
       </View>
 
@@ -93,6 +95,7 @@ function RootLayoutNav() {
               Statistik
             </Text>
           </Pressable>
+
         </View>
       )}
     </View>
