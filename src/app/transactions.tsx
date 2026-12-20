@@ -16,6 +16,12 @@ import {
 } from "react-native";
 import TransactionItem from "../components/TransactionItem";
 import { useAuth } from "../context/AuthContext";
+import {
+  cancelSpecificNotification,
+  registerForPushNotificationsAsync,
+  scheduleDelayedReminder,
+  sendInstantLocalNotification,
+} from "../lib/notificationService";
 import { supabase } from "../lib/supabase";
 import { fetchExchangeRate } from "../services/currencyService";
 import { transactionStyles as styles } from "../styles/transactionStyles";
@@ -33,7 +39,6 @@ const filters: { value: Filter; label: string }[] = [
   { value: "expense", label: "Pengeluaran" },
 ];
 
-// Tipe metadata perangkat (Lampiran Bukti & Koordinat GPS) per transaksi
 interface DeviceAttachmentMeta {
   receipt?: DocumentPicker.DocumentPickerAsset;
   coords?: {
@@ -46,20 +51,17 @@ interface DeviceAttachmentMeta {
 export default function TransactionsScreen() {
   const { user, signOut } = useAuth();
 
-  // State Transaksi Cloud (Modul 4 - Supabase)
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
   const [loadingTx, setLoadingTx] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [txError, setTxError] = useState<string | null>(null);
 
-  // State Form Tambah Transaksi Baru
   const [title, setTitle] = useState<string>("");
   const [amount, setAmount] = useState<string>("");
   const [txType, setTxType] = useState<TransactionType>("expense");
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  // State Native Device Access (Modul 5)
   const [receiptFile, setReceiptFile] =
     useState<DocumentPicker.DocumentPickerAsset | null>(null);
   const [txLocation, setTxLocation] = useState<Location.LocationObject | null>(
@@ -70,14 +72,17 @@ export default function TransactionsScreen() {
     Record<string, DeviceAttachmentMeta>
   >({});
 
-  // State API Kurs (Modul 3)
   const [exchangeRate, setExchangeRate] = useState<ExchangeRateResponse | null>(
     null,
   );
   const [loadingRate, setLoadingRate] = useState<boolean>(true);
   const [rateError, setRateError] = useState<string | null>(null);
 
-  // 1. FETCH API KURS RUPIAH (MODUL 3)
+  // State Push & Local Notification (Modul 6)
+  const [expoPushToken, setExpoPushToken] = useState<string>("");
+  const [loadingToken, setLoadingToken] = useState<boolean>(false);
+  const [scheduledNotifId, setScheduledNotifId] = useState<string | null>(null);
+
   useEffect(() => {
     const loadExchangeRate = async () => {
       try {
@@ -94,7 +99,6 @@ export default function TransactionsScreen() {
     loadExchangeRate();
   }, []);
 
-  // 2. READ DATA DARI SUPABASE CLOUD (SELECT + RLS - MODUL 4)
   const fetchTransactions = useCallback(async () => {
     if (!user) return;
     try {
@@ -133,7 +137,6 @@ export default function TransactionsScreen() {
     fetchTransactions();
   };
 
-  // 3A. DEVICE ACCESS: PILIH DOKUMEN STRUK (expo-document-picker)
   const handlePickReceipt = async () => {
     try {
       const result = await DocumentPicker.getDocumentAsync({
@@ -150,7 +153,6 @@ export default function TransactionsScreen() {
     }
   };
 
-  // 3B. DEVICE ACCESS: AMBIL KOORDINAT LOKASI GPS (expo-location)
   const handleGetLocation = async () => {
     try {
       setLoadingLocation(true);
@@ -176,7 +178,6 @@ export default function TransactionsScreen() {
     }
   };
 
-  // 3C. DEVICE ACCESS TAMBAHAN: SALIN RINGKASAN KE CLIPBOARD (expo-clipboard + expo-haptics)
   const handleCopyTransaction = async (transaction: Transaction) => {
     const meta = deviceMetaMap[transaction.id];
     const lines = [
@@ -202,7 +203,65 @@ export default function TransactionsScreen() {
     );
   };
 
-  // 4. CREATE DATA KE SUPABASE CLOUD + SIMPAN METADATA DEVICE
+  // 3D. MODUL 6: DAFTARKAN & AMBIL EXPONENT PUSH TOKEN
+  const handleRegisterPushToken = async () => {
+    try {
+      setLoadingToken(true);
+      const token = await registerForPushNotificationsAsync();
+      if (token) {
+        setExpoPushToken(token);
+        await Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success,
+        );
+      }
+    } finally {
+      setLoadingToken(false);
+    }
+  };
+
+  // 3E. MODUL 6: SALIN EXPONENT PUSH TOKEN KE CLIPBOARD
+  const handleCopyPushToken = async () => {
+    if (!expoPushToken) return;
+    await Clipboard.setStringAsync(expoPushToken);
+    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    Alert.alert("Tersalin", "ExponentPushToken berhasil disalin ke clipboard.");
+  };
+
+  // 3F. MODUL 6: UJI NOTIFIKASI LOKAL INSTAN
+  const handleInstantNotif = async () => {
+    await sendInstantLocalNotification(
+      "Budgetin — Pengingat Keuangan",
+      "Jangan lupa catat pengeluaran hari ini ya!",
+      { screen: "/transactions" },
+    );
+  };
+
+  // 3G. MODUL 6: JADWALKAN PENGINGAT 5 DETIK & SIMPAN ID
+  const handleScheduleReminder = async () => {
+    const id = await scheduleDelayedReminder(
+      "Budgetin — Pengingat Terjadwal",
+      "Waktunya cek ringkasan transaksi & anggaran Anda!",
+      5,
+      { screen: "/reports" },
+    );
+    setScheduledNotifId(id);
+    Alert.alert(
+      "Pengingat Dijadwalkan",
+      "Notifikasi akan muncul dalam 5 detik. Tekan Batalkan jika ingin menghentikan.",
+    );
+  };
+
+  // 3H. MODUL 6: BATALKAN NOTIFIKASI TERJADWAL BERDASARKAN ID
+  const handleCancelReminder = async () => {
+    if (!scheduledNotifId) {
+      Alert.alert("Info", "Tidak ada pengingat terjadwal yang aktif.");
+      return;
+    }
+    await cancelSpecificNotification(scheduledNotifId);
+    setScheduledNotifId(null);
+    Alert.alert("Dibatalkan", "Pengingat terjadwal berhasil dibatalkan.");
+  };
+
   const handleAddTransaction = async () => {
     if (!user) return;
     const cleanTitle = title.trim();
@@ -230,7 +289,6 @@ export default function TransactionsScreen() {
       date: new Date().toLocaleDateString("id-ID"),
     };
 
-    // Simpan lampiran bukti & GPS untuk ID transaksi sementara
     if (currentReceipt || currentLocation) {
       setDeviceMetaMap((prev) => ({
         ...prev,
@@ -271,11 +329,16 @@ export default function TransactionsScreen() {
 
       if (error) throw error;
 
-      // Getaran sukses dari motor haptic perangkat
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
+      // Kirim notifikasi lokal instan saat transaksi tersimpan ke cloud
+      await sendInstantLocalNotification(
+        "Transaksi Tersimpan",
+        `${cleanTitle} (${formatRupiah(numericAmount)}) berhasil dicatat ke cloud.`,
+        { screen: "/transactions" },
+      );
+
       if (data) {
-        // Pindahkan metadata device dari tempId ke UUID asli dari Supabase
         if (currentReceipt || currentLocation) {
           setDeviceMetaMap((prev) => {
             const updated = { ...prev };
@@ -399,6 +462,149 @@ export default function TransactionsScreen() {
               : "-"}
           </Text>
         )}
+      </View>
+
+      {/* --- KARTU NOTIFIKASI & PUSH TOKEN (MODUL 6) --- */}
+      <View
+        style={{
+          backgroundColor: "#FFFFFF",
+          marginHorizontal: 20,
+          marginBottom: 16,
+          padding: 14,
+          borderRadius: 12,
+          borderWidth: 1,
+          borderColor: "#E2E8F0",
+        }}
+      >
+        <Text
+          style={{
+            fontSize: 14,
+            fontWeight: "700",
+            color: "#0F172A",
+            marginBottom: 8,
+          }}
+        >
+          Notifikasi & Push Token
+        </Text>
+
+        {/* Baris Pendaftaran & Salin Token */}
+        <View style={{ flexDirection: "row", gap: 8, marginBottom: 8 }}>
+          <Pressable
+            onPress={handleRegisterPushToken}
+            disabled={loadingToken}
+            style={{
+              flex: 1,
+              backgroundColor: "#0284C7",
+              paddingVertical: 9,
+              borderRadius: 8,
+              alignItems: "center",
+            }}
+          >
+            <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 12 }}>
+              {loadingToken ? "Mengambil Token..." : "Ambil Push Token"}
+            </Text>
+          </Pressable>
+
+          {expoPushToken ? (
+            <Pressable
+              onPress={handleCopyPushToken}
+              style={{
+                backgroundColor: "#E2E8F0",
+                paddingHorizontal: 14,
+                paddingVertical: 9,
+                borderRadius: 8,
+                justifyContent: "center",
+              }}
+            >
+              <Text
+                style={{ color: "#334155", fontWeight: "700", fontSize: 12 }}
+              >
+                Salin Token
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        {expoPushToken ? (
+          <Text
+            selectable
+            numberOfLines={2}
+            style={{
+              fontSize: 11,
+              color: "#0369A1",
+              backgroundColor: "#E0F2FE",
+              padding: 8,
+              borderRadius: 6,
+              marginBottom: 10,
+            }}
+          >
+            {expoPushToken}
+          </Text>
+        ) : (
+          <Text style={{ fontSize: 11, color: "#64748B", marginBottom: 10 }}>
+            Belum terdaftar. Tekan "Ambil Push Token" di perangkat fisik.
+          </Text>
+        )}
+
+        {/* Baris Notifikasi Lokal & Terjadwal */}
+        <View style={{ flexDirection: "row", gap: 6 }}>
+          <Pressable
+            onPress={handleInstantNotif}
+            style={{
+              flex: 1,
+              backgroundColor: "#F0FDF4",
+              borderWidth: 1,
+              borderColor: "#BBF7D0",
+              paddingVertical: 8,
+              borderRadius: 8,
+              alignItems: "center",
+            }}
+          >
+            <Text style={{ color: "#15803D", fontWeight: "700", fontSize: 11 }}>
+              Notif Instan
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={handleScheduleReminder}
+            style={{
+              flex: 1,
+              backgroundColor: "#EFF6FF",
+              borderWidth: 1,
+              borderColor: "#BFDBFE",
+              paddingVertical: 8,
+              borderRadius: 8,
+              alignItems: "center",
+            }}
+          >
+            <Text style={{ color: "#1D4ED8", fontWeight: "700", fontSize: 11 }}>
+              Pengingat 5 dtk
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={handleCancelReminder}
+            style={{
+              flex: 1,
+              backgroundColor: "#FEF2F2",
+              borderWidth: 1,
+              borderColor: "#FECACA",
+              paddingVertical: 8,
+              borderRadius: 8,
+              alignItems: "center",
+            }}
+          >
+            <Text style={{ color: "#DC2626", fontWeight: "700", fontSize: 11 }}>
+              Batal Pengingat
+            </Text>
+          </Pressable>
+        </View>
+
+        {scheduledNotifId ? (
+          <Text style={{ fontSize: 10, color: "#64748B", marginTop: 6 }}>
+            ID Terjadwal Aktif: {scheduledNotifId}
+          </Text>
+        ) : null}
       </View>
 
       {/* --- FORM TAMBAH TRANSAKSI + FITUR DEVICE ACCESS (MODUL 5) --- */}
