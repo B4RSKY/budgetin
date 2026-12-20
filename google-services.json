@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "644341476335",
+    "project_id": "budgetin-mlg",
+    "storage_bucket": "budgetin-mlg.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:644341476335:android:c5e6c1219afe09774c641a",
+        "android_client_info": {
+          "package_name": "com.mobile.budgetin"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDRr_FDipFcfdjWAirhlAjz6ZSDXclv6vg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

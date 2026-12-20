@@ -44,7 +44,6 @@ export async function registerForPushNotificationsAsync(): Promise<
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
         lightColor: "#15803D",
-        sound: "default",
       });
     } catch (channelError) {
       console.warn(
