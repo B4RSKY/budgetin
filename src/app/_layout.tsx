@@ -1,5 +1,6 @@
+import * as Notifications from "expo-notifications";
 import { router, Stack, usePathname, useSegments } from "expo-router";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -8,17 +9,30 @@ import {
   View,
 } from "react-native";
 import { AuthProvider, useAuth } from "../context/AuthContext";
+import "../lib/notificationService"; // Memastikan setNotificationHandler aktif sejak app dibuka
 
 function RootLayoutNav() {
   const pathname = usePathname();
   const segments = useSegments();
   const { user, isLoading } = useAuth();
 
+  const notificationListener = useRef<Notifications.EventSubscription | null>(
+    null,
+  );
+  const responseListener = useRef<Notifications.EventSubscription | null>(null);
+
   const isHome = pathname === "/";
   const isTransactions = pathname === "/transactions";
   const isReports = pathname === "/reports";
   const isLoginPage = pathname === "/login" || segments[0] === "login";
 
+  // Fungsi perutean payload notifikasi ke layar tujuan
+  const routeFromNotificationData = (data?: Record<string, unknown>) => {
+    const targetScreen = typeof data?.screen === "string" ? data.screen : "/";
+    router.push(targetScreen as any);
+  };
+
+  // --- ROUTE PROTECTION GUARD (MODUL 4) ---
   useEffect(() => {
     if (isLoading) return;
 
@@ -28,6 +42,43 @@ function RootLayoutNav() {
       router.replace("/");
     }
   }, [user, isLoading, isLoginPage]);
+
+  // --- NOTIFICATION LIFECYCLE & ROUTING (MODUL 6) ---
+  useEffect(() => {
+    // Jangan route sebelum pengecekan sesi selesai dan user sudah login
+    if (isLoading || !user) return;
+
+    // 1. Cold-Start: aplikasi dibuka dari kondisi mati lewat ketukan notifikasi
+    Notifications.getLastNotificationResponseAsync().then((response) => {
+      if (!response) return;
+      const data = response.notification.request.content.data;
+      console.log("Cold-start dari notifikasi:", data);
+      routeFromNotificationData(data);
+    });
+
+    // 2. Foreground: notifikasi masuk saat aplikasi sedang terbuka
+    notificationListener.current =
+      Notifications.addNotificationReceivedListener((notification) => {
+        console.log(
+          "Notifikasi foreground diterima:",
+          notification.request.content,
+        );
+      });
+
+    // 3. Background / Tray Tap: pengguna mengetuk banner notifikasi
+    responseListener.current =
+      Notifications.addNotificationResponseReceivedListener((response) => {
+        const data = response.notification.request.content.data;
+        console.log("Notifikasi diketuk dengan payload:", data);
+        routeFromNotificationData(data);
+      });
+
+    // 4. Cleanup subscription agar tidak terjadi memory leak / zombie listener
+    return () => {
+      notificationListener.current?.remove();
+      responseListener.current?.remove();
+    };
+  }, [isLoading, user]);
 
   if (isLoading) {
     return (
@@ -40,11 +91,7 @@ function RootLayoutNav() {
   return (
     <View style={styles.container}>
       <View style={styles.screenContainer}>
-        <Stack
-          screenOptions={{
-            headerShown: false,
-          }}
-        >
+        <Stack screenOptions={{ headerShown: false }}>
           <Stack.Screen name="login" options={{ title: "Masuk" }} />
           <Stack.Screen name="index" options={{ title: "Beranda" }} />
           <Stack.Screen name="transactions" options={{ title: "Transaksi" }} />
