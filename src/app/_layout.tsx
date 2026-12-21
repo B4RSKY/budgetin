@@ -1,6 +1,13 @@
+
 import * as Notifications from "expo-notifications";
-import { router, Stack, usePathname, useSegments } from "expo-router";
-import { useEffect, useRef } from "react";
+import {
+  router,
+  Stack,
+  usePathname,
+  useSegments,
+  useRootNavigationState,
+} from "expo-router";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -9,30 +16,45 @@ import {
   View,
 } from "react-native";
 import { AuthProvider, useAuth } from "../context/AuthContext";
-import "../lib/notificationService"; // Memastikan setNotificationHandler aktif sejak app dibuka
+import "../lib/notificationService";
 
 function RootLayoutNav() {
   const pathname = usePathname();
   const segments = useSegments();
+  const rootNavigationState = useRootNavigationState();
   const { user, isLoading } = useAuth();
 
-  const notificationListener = useRef<Notifications.EventSubscription | null>(
-    null,
-  );
-  const responseListener = useRef<Notifications.EventSubscription | null>(null);
+  const notificationListener =
+    useRef<Notifications.EventSubscription | null>(null);
+  const responseListener =
+    useRef<Notifications.EventSubscription | null>(null);
+
+  const [pendingNotificationRoute, setPendingNotificationRoute] =
+    useState<string | null>(null);
 
   const isHome = pathname === "/";
   const isTransactions = pathname === "/transactions";
   const isReports = pathname === "/reports";
-  const isLoginPage = pathname === "/login" || segments[0] === "login";
+  const isLoginPage =
+    pathname === "/login" || segments[0] === "login";
 
-  // Fungsi perutean payload notifikasi ke layar tujuan
-  const routeFromNotificationData = (data?: Record<string, unknown>) => {
-    const targetScreen = typeof data?.screen === "string" ? data.screen : "/";
-    router.push(targetScreen as any);
+  // Validasi halaman tujuan dari payload notifikasi
+ const getNotificationRoute = (
+  data?: Record<string, unknown>
+) => {
+  const screen = data?.screen;
+    if (
+      screen === "/" ||
+      screen === "/transactions" ||
+      screen === "/reports"
+    ) {
+      return screen;
+    }
+
+    return "/";
   };
 
-  // --- ROUTE PROTECTION GUARD (MODUL 4) ---
+  // Proteksi halaman berdasarkan status login
   useEffect(() => {
     if (isLoading) return;
 
@@ -43,42 +65,86 @@ function RootLayoutNav() {
     }
   }, [user, isLoading, isLoginPage]);
 
-  // --- NOTIFICATION LIFECYCLE & ROUTING (MODUL 6) ---
+  // Memasang listener notifikasi
   useEffect(() => {
-    // Jangan route sebelum pengecekan sesi selesai dan user sudah login
-    if (isLoading || !user) return;
-
-    // 1. Cold-Start: aplikasi dibuka dari kondisi mati lewat ketukan notifikasi
-    Notifications.getLastNotificationResponseAsync().then((response) => {
-      if (!response) return;
-      const data = response.notification.request.content.data;
-      console.log("Cold-start dari notifikasi:", data);
-      routeFromNotificationData(data);
-    });
-
-    // 2. Foreground: notifikasi masuk saat aplikasi sedang terbuka
     notificationListener.current =
-      Notifications.addNotificationReceivedListener((notification) => {
-        console.log(
-          "Notifikasi foreground diterima:",
-          notification.request.content,
-        );
+      Notifications.addNotificationReceivedListener(
+        (notification) => {
+          console.log(
+            "Notifikasi diterima:",
+            notification.request.content
+          );
+        }
+      );
+
+responseListener.current =
+  Notifications.addNotificationResponseReceivedListener(
+    (response) => {
+      const data = response.notification.request.content.data;
+
+      console.log("Notifikasi diketuk:", data);
+
+      const target = getNotificationRoute(data);
+
+      router.replace(target as any);
+    }
+  );
+
+    // Memeriksa notifikasi yang membuka aplikasi dari kondisi tertutup
+    Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (!response) return;
+
+        const data =
+          response.notification.request.content.data;
+
+        console.log("Notifikasi saat aplikasi dibuka:", data);
+
+        setPendingNotificationRoute(getNotificationRoute(data));
+      })
+      .catch((error) => {
+        console.log("Gagal membaca notifikasi:", error);
       });
 
-    // 3. Background / Tray Tap: pengguna mengetuk banner notifikasi
-    responseListener.current =
-      Notifications.addNotificationResponseReceivedListener((response) => {
-        const data = response.notification.request.content.data;
-        console.log("Notifikasi diketuk dengan payload:", data);
-        routeFromNotificationData(data);
-      });
-
-    // 4. Cleanup subscription agar tidak terjadi memory leak / zombie listener
     return () => {
       notificationListener.current?.remove();
       responseListener.current?.remove();
     };
-  }, [isLoading, user]);
+  }, []);
+
+  // Menjalankan navigasi setelah aplikasi dan sesi siap
+  useEffect(() => {
+    if (
+      !pendingNotificationRoute ||
+      isLoading ||
+      !user ||
+      !rootNavigationState?.key ||
+      isLoginPage
+    ) {
+      return;
+    }
+
+    console.log(
+      "Navigasi notifikasi menuju:",
+      pendingNotificationRoute
+    );
+
+    router.replace(pendingNotificationRoute as any);
+
+    setPendingNotificationRoute(null);
+
+    Notifications.clearLastNotificationResponseAsync().catch(
+      (error) => {
+        console.log("Gagal membersihkan respons:", error);
+      }
+    );
+  }, [
+    pendingNotificationRoute,
+    isLoading,
+    user,
+    isLoginPage,
+    rootNavigationState?.key,
+  ]);
 
   if (isLoading) {
     return (
@@ -92,21 +158,19 @@ function RootLayoutNav() {
     <View style={styles.container}>
       <View style={styles.screenContainer}>
         <Stack screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="login" options={{ title: "Masuk" }} />
-          <Stack.Screen name="index" options={{ title: "Beranda" }} />
-          <Stack.Screen name="transactions" options={{ title: "Transaksi" }} />
-          <Stack.Screen
-            name="reports"
-            options={{ title: "Statistik Keuangan" }}
-
-          />
-          
+          <Stack.Screen name="login" />
+          <Stack.Screen name="index" />
+          <Stack.Screen name="transactions" />
+          <Stack.Screen name="reports" />
         </Stack>
       </View>
 
       {!isLoginPage && (
         <View style={styles.bottomNavigation}>
-          <Pressable style={styles.navItem} onPress={() => router.push("/")}>
+          <Pressable
+            style={styles.navItem}
+            onPress={() => router.push("/")}
+          >
             <Text style={[styles.navIcon, isHome && styles.navIconActive]}>
               ⌂
             </Text>
@@ -120,12 +184,18 @@ function RootLayoutNav() {
             onPress={() => router.push("/transactions")}
           >
             <Text
-              style={[styles.navIcon, isTransactions && styles.navIconActive]}
+              style={[
+                styles.navIcon,
+                isTransactions && styles.navIconActive,
+              ]}
             >
               ▣
             </Text>
             <Text
-              style={[styles.navText, isTransactions && styles.navTextActive]}
+              style={[
+                styles.navText,
+                isTransactions && styles.navTextActive,
+              ]}
             >
               Transaksi
             </Text>
@@ -135,14 +205,17 @@ function RootLayoutNav() {
             style={styles.navItem}
             onPress={() => router.push("/reports")}
           >
-            <Text style={[styles.navIcon, isReports && styles.navIconActive]}>
+            <Text
+              style={[styles.navIcon, isReports && styles.navIconActive]}
+            >
               ▥
             </Text>
-            <Text style={[styles.navText, isReports && styles.navTextActive]}>
+            <Text
+              style={[styles.navText, isReports && styles.navTextActive]}
+            >
               Statistik
             </Text>
           </Pressable>
-
         </View>
       )}
     </View>

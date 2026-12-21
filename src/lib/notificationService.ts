@@ -5,15 +5,21 @@ import { Platform } from "react-native";
 
 // Konfigurasi agar notifikasi tetap tampil sebagai banner saat aplikasi terbuka (foreground)
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
-});
+  handleNotification: async (notification) => {
+    console.log(
+      "FOREGROUND NOTIFICATION:",
+      notification.request.content
+    );
 
+    return {
+      shouldShowAlert: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+      shouldShowBanner: true,
+      shouldShowList: true,
+    };
+  },
+});
 /**
  * 1. Validasi perangkat fisik & konfigurasi Android Notification Channel (Android 8.0+)
  * 2. Meminta izin notifikasi dari pengguna
@@ -136,4 +142,29 @@ export async function cancelSpecificNotification(
   notificationId: string,
 ): Promise<void> {
   await Notifications.cancelScheduledNotificationAsync(notificationId);
+}
+
+/**
+ * Notifikasi lokal berulang setiap hari pada jam tertentu.
+ * hour menggunakan format 0-23, minute menggunakan format 0-59.
+ */
+export async function scheduleDailyReminder(
+  hour: number,
+  minute: number,
+  title: string = "Pengingat Budgetin",
+  body: string = "Jangan lupa catat keuanganmu hari ini!",
+): Promise<string> {
+  return await Notifications.scheduleNotificationAsync({
+    content: {
+      title,
+      body,
+      sound: true,
+      data: { screen: "/" },
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.DAILY,
+      hour,
+      minute,
+    },
+  });
 }
