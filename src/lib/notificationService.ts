@@ -16,6 +16,26 @@ Notifications.setNotificationHandler({
   },
 });
 
+async function ensureLocalNotificationPermission(): Promise<void> {
+  const { status: currentStatus } = await Notifications.getPermissionsAsync();
+  const status = currentStatus === "granted"
+    ? currentStatus
+    : (await Notifications.requestPermissionsAsync()).status;
+
+  if (status !== "granted") {
+    throw new Error("Izin notifikasi belum diberikan.");
+  }
+
+  if (Platform.OS === "android") {
+    await Notifications.setNotificationChannelAsync("default", {
+      name: "Notifikasi Budgetin",
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: "#15803D",
+    });
+  }
+}
+
 export async function registerForPushNotificationsAsync(): Promise<
   string | null
 > {
@@ -87,6 +107,7 @@ export async function sendInstantLocalNotification(
   body: string,
   data: Record<string, unknown> = { screen: "/reports" }
 ): Promise<string> {
+  await ensureLocalNotificationPermission();
   return await Notifications.scheduleNotificationAsync({
     content: {
       title,
@@ -104,6 +125,7 @@ export async function scheduleDelayedReminder(
   seconds: number = 5,
   data: Record<string, unknown> = { screen: "/reports" }
 ): Promise<string> {
+  await ensureLocalNotificationPermission();
   return await Notifications.scheduleNotificationAsync({
     content: {
       title,
@@ -131,6 +153,7 @@ export async function scheduleDailyReminder(
   title: string = "Pengingat Budgetin",
   body: string = "Jangan lupa catat keuanganmu hari ini!"
 ): Promise<string> {
+  await ensureLocalNotificationPermission();
   return await Notifications.scheduleNotificationAsync({
     content: {
       title,

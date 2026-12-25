@@ -1,13 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Image,
+  Modal,
   Pressable,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StatusBar,
   Text,
@@ -16,14 +15,16 @@ import {
 
 import { useAuth } from "../context/AuthContext";
 import { supabase } from "../lib/supabase";
-import type { ExchangeRateResponse, Transaction, TransactionType } from "../types/finance";
+import type { ExchangeRateResponse, Transaction } from "../types/finance";
 
 import { fetchExchangeRate } from "../services/currencyService";
 import { styles } from "../styles/HomeStyle";
+import { calculateTransactionTotals, normalizeTransactionType } from "../utils/transactionTotals";
 
 export default function HomeScreen() {
   const [showBalance, setShowBalance] = useState(true);
-  const { user } = useAuth();
+  const [profileModalVisible, setProfileModalVisible] = useState(false);
+  const { user, signOut } = useAuth();
 
   // Mengambil transaksi milik pengguna yang sedang login dari Supabase.
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -44,18 +45,23 @@ export default function HomeScreen() {
       const { data, error } = await supabase
         .from("transactions")
         .select("*")
+        .eq("user_id", user.id)
         .order("created_at", { ascending: false });
 
       if (error) throw error;
 
-      const formatted: Transaction[] = (data ?? []).map((row: any) => ({
-        id: String(row.id),
-        title: row.title,
-        amount: Number(row.amount),
-        type: row.type as TransactionType,
-        category: row.category || "Umum",
-        date: row.created_at,
-      }));
+      const formatted: Transaction[] = (data ?? []).map((row: any) => {
+        const type = normalizeTransactionType(row.type);
+        if (!type) throw new Error(`Jenis transaksi tidak dikenali: ${row.type}`);
+        return {
+          id: String(row.id),
+          title: row.title,
+          amount: Math.abs(Number(row.amount)),
+          type,
+          category: row.category || "Umum",
+          date: row.created_at,
+        };
+      });
 
       setTransactions(formatted);
     } catch (error: any) {
@@ -66,23 +72,24 @@ export default function HomeScreen() {
     }
   }, [user]);
 
-  useEffect(() => {
-    loadTransactions();
-  }, [loadTransactions]);
+  useFocusEffect(
+    useCallback(() => {
+      loadTransactions();
+    }, [loadTransactions]),
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
     loadTransactions();
   };
 
-  const income = transactions
-    .filter((item) => item.type === "income")
-    .reduce((total, item) => total + item.amount, 0);
-  const expense = transactions
-    .filter((item) => item.type === "expense")
-    .reduce((total, item) => total + item.amount, 0);
-  const balance = income - expense;
+  const { income, expense, balance } = calculateTransactionTotals(transactions);
   const recentTransactions = transactions.slice(0, 4);
+  const displayName =
+    user?.user_metadata?.callsign?.trim() ||
+    user?.email?.split("@")[0] ||
+    "Pengguna";
+  const avatarInitial = displayName.charAt(0).toUpperCase();
 
   // State untuk menyimpan data API kurs pada Landing Page.
   const [exchangeRate, setExchangeRate] = useState<ExchangeRateResponse | null>(null);
@@ -116,11 +123,11 @@ export default function HomeScreen() {
       currency: "IDR",
       minimumFractionDigits: 0,
       maximumFractionDigits: 0,
-    }).format(Math.abs(number));
+    }).format(number);
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={styles.container}>
       <StatusBar
         barStyle="dark-content"
         backgroundColor="#F8FAFC"
@@ -142,13 +149,10 @@ export default function HomeScreen() {
           />
 
           <Pressable
-            style={styles.profileButton}
-            onPress={() =>
-              Alert.alert(
-                "Profil Budgetin",
-                `${user?.user_metadata?.callsign || "Pengguna"}\n${user?.email || "-"}`
-              )
-            }
+            style={({ pressed }) => [styles.profileButton, pressed && { opacity: 0.75 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Buka profil dan pengaturan akun"
+            onPress={() => setProfileModalVisible(true)}
           >
             <Ionicons
               name="person-outline"
@@ -161,7 +165,7 @@ export default function HomeScreen() {
         {/* GREETING */}
         <View style={styles.greeting}>
           <Text style={styles.greetingSmall}>
-            Selamat datang 👋
+            Selamat datang, {displayName} 👋
           </Text>
 
           <Text style={styles.greetingTitle}>
@@ -193,7 +197,11 @@ export default function HomeScreen() {
             </Pressable>
           </View>
 
-          <Text style={styles.balanceAmount}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={styles.balanceAmount}
+          >
             {showBalance
               ? formatRupiah(balance)
               : "Rp •••••••"}
@@ -209,7 +217,7 @@ export default function HomeScreen() {
           <View style={styles.summaryCard}>
             <View style={styles.summaryIconIncome}>
               <Ionicons
-                name="arrow-up-outline"
+                name="arrow-down-outline"
                 size={20}
                 color="#15803D"
               />
@@ -219,7 +227,11 @@ export default function HomeScreen() {
               Pemasukan
             </Text>
 
-            <Text style={styles.incomeAmount}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={styles.incomeAmount}
+            >
               {formatRupiah(income)}
             </Text>
           </View>
@@ -227,7 +239,7 @@ export default function HomeScreen() {
           <View style={styles.summaryCard}>
             <View style={styles.summaryIconExpense}>
               <Ionicons
-                name="arrow-down-outline"
+                name="arrow-up-outline"
                 size={20}
                 color="#DC2626"
               />
@@ -237,79 +249,53 @@ export default function HomeScreen() {
               Pengeluaran
             </Text>
 
-            <Text style={styles.expenseAmount}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={styles.expenseAmount}
+            >
               {formatRupiah(expense)}
             </Text>
           </View>
         </View>
 
         {/* INFORMASI KURS DARI EXTERNAL API */}
-        <View
-          style={{
-            backgroundColor: "#EFF6FF",
-            borderRadius: 16,
-            padding: 16,
-            marginBottom: 28,
-            borderWidth: 1,
-            borderColor: "#BFDBFE",
-          }}
-        >
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: 8,
-            }}
-          >
-            <Text style={{ color: "#1D4ED8", fontSize: 14, fontWeight: "700" }}>
-              Informasi Kurs Mata Uang
-            </Text>
-            <Pressable
-              onPress={loadExchangeRate}
-              disabled={loadingRate}
-              accessibilityRole="button"
-              accessibilityLabel="Muat ulang kurs mata uang"
-            >
-              <Ionicons name="refresh-outline" size={20} color="#1D4ED8" />
-            </Pressable>
+        <View style={styles.rateCard}>
+          <View style={styles.rateLeft}>
+            <View style={styles.rateIconBox}>
+              <Ionicons name="swap-horizontal-outline" size={18} color="#15803D" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rateLabel}>Kurs USD → IDR</Text>
+              {loadingRate ? (
+                <View style={styles.rateLoadingRow}>
+                  <ActivityIndicator size="small" color="#15803D" />
+                  <Text style={styles.rateSubtext}>Memuat kurs...</Text>
+                </View>
+              ) : rateError ? (
+                <Text style={styles.rateErrorText} numberOfLines={1}>
+                  {rateError}
+                </Text>
+              ) : (
+                <Text style={styles.rateValue}>
+                  1 USD ={" "}
+                  {exchangeRate?.rates?.IDR
+                    ? formatRupiah(exchangeRate.rates.IDR)
+                    : "-"}
+                </Text>
+              )}
+            </View>
           </View>
 
-          <Text style={{ color: "#475569", fontSize: 12, marginBottom: 8 }}>
-            Data langsung dari External API (USD ke IDR)
-          </Text>
-
-          {loadingRate ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <ActivityIndicator size="small" color="#2563EB" />
-              <Text style={{ color: "#475569", fontSize: 13 }}>
-                Mengambil data kurs...
-              </Text>
-            </View>
-          ) : rateError ? (
-            <View>
-              <Text style={{ color: "#B91C1C", fontSize: 13, marginBottom: 8 }}>
-                {rateError}
-              </Text>
-              <Pressable onPress={loadExchangeRate}>
-                <Text style={{ color: "#1D4ED8", fontWeight: "700", fontSize: 13 }}>
-                  Coba lagi
-                </Text>
-              </Pressable>
-            </View>
-          ) : (
-            <Text style={{ color: "#1E40AF", fontSize: 20, fontWeight: "800" }}>
-              1 USD ={" "}
-              {exchangeRate?.rates?.IDR
-                ? formatRupiah(exchangeRate.rates.IDR)
-                : "-"}
-            </Text>
-          )}
-          {exchangeRate?.time_last_update_utc ? (
-            <Text style={{ color: "#64748B", fontSize: 10, marginTop: 6 }}>
-              Pembaruan: {exchangeRate.time_last_update_utc}
-            </Text>
-          ) : null}
+          <Pressable
+            onPress={loadExchangeRate}
+            disabled={loadingRate}
+            accessibilityRole="button"
+            accessibilityLabel="Muat ulang kurs mata uang"
+            style={({ pressed }) => [styles.rateRefreshButton, pressed && { opacity: 0.7 }]}
+          >
+            <Ionicons name="refresh-outline" size={18} color="#15803D" />
+          </Pressable>
         </View>
 
         {/* TRANSAKSI TERBARU */}
@@ -319,7 +305,8 @@ export default function HomeScreen() {
           </Text>
 
           <Pressable
-            onPress={() => router.push("/transactions")}
+            onPress={() => router.replace("/transactions")}
+            style={({ pressed }) => pressed && { opacity: 0.7 }}
           >
             <Text style={styles.seeAll}>
               Lihat semua
@@ -344,12 +331,19 @@ export default function HomeScreen() {
               const isIncome = transaction.type === "income";
 
               return (
-                <View
+                <Pressable
                   key={transaction.id}
-                  style={[
+                  onPress={() =>
+                    router.push({
+                      pathname: "/transaction/[id]",
+                      params: { id: transaction.id },
+                    })
+                  }
+                  style={({ pressed }) => [
                     styles.transactionItem,
                     index === recentTransactions.length - 1 &&
                       styles.lastTransaction,
+                    pressed && { opacity: 0.7 },
                   ]}
                 >
                   <View style={styles.transactionLeft}>
@@ -364,8 +358,8 @@ export default function HomeScreen() {
                       <Ionicons
                         name={
                           isIncome
-                            ? "arrow-up-outline"
-                            : "arrow-down-outline"
+                            ? "arrow-down-outline"
+                            : "arrow-up-outline"
                         }
                         size={19}
                         color={
@@ -374,12 +368,12 @@ export default function HomeScreen() {
                       />
                     </View>
 
-                    <View>
-                      <Text style={styles.transactionTitle}>
+                    <View style={{ flex: 1, minWidth: 0, marginRight: 10 }}>
+                      <Text numberOfLines={1} style={styles.transactionTitle}>
                         {transaction.title}
                       </Text>
 
-                      <Text style={styles.transactionCategory}>
+                      <Text numberOfLines={1} style={styles.transactionCategory}>
                         {transaction.category}
                       </Text>
                     </View>
@@ -396,7 +390,7 @@ export default function HomeScreen() {
                     {isIncome ? "+" : "-"}
                     {formatRupiah(transaction.amount)}
                   </Text>
-                </View>
+                </Pressable>
               );
             })
           ) : (
@@ -413,8 +407,13 @@ export default function HomeScreen() {
 
         <View style={styles.quickActionRow}>
           <Pressable
-            style={styles.quickAction}
-            onPress={() => router.push("/transactions")}
+            style={({ pressed }) => [styles.quickAction, pressed && { opacity: 0.75 }]}
+            onPress={() =>
+              router.replace({
+                pathname: "/transactions",
+                params: { openForm: "1" },
+              })
+            }
           >
             <View style={styles.quickIconContainer}>
               <Ionicons
@@ -430,8 +429,8 @@ export default function HomeScreen() {
           </Pressable>
 
           <Pressable
-            style={styles.quickAction}
-            onPress={() => router.push("/reports")}
+            style={({ pressed }) => [styles.quickAction, pressed && { opacity: 0.75 }]}
+            onPress={() => router.replace("/reports")}
           >
             <View style={styles.quickIconContainer}>
               <Ionicons
@@ -447,6 +446,94 @@ export default function HomeScreen() {
           </Pressable>
         </View>
       </ScrollView>
-    </SafeAreaView>
+
+      {/* PROFILE MODAL */}
+      <Modal
+        visible={profileModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setProfileModalVisible(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setProfileModalVisible(false)}
+        >
+          <Pressable
+            style={styles.profileModalCard}
+            onPress={(event) => event.stopPropagation()}
+          >
+            <View style={styles.modalHeaderRow}>
+              <Text style={styles.modalHeaderTitle}>Profil Akun</Text>
+              <Pressable
+                style={styles.modalCloseButton}
+                accessibilityRole="button"
+                accessibilityLabel="Tutup dialog profil"
+                onPress={() => setProfileModalVisible(false)}
+              >
+                <Ionicons name="close" size={18} color="#475569" />
+              </Pressable>
+            </View>
+
+            <View style={styles.profileIdentity}>
+              <View style={styles.profileAvatarLarge}>
+                <Text style={styles.profileAvatarInitial}>
+                  {avatarInitial}
+                </Text>
+              </View>
+
+              <Text style={styles.profileName} numberOfLines={1}>
+                {displayName}
+              </Text>
+              <Text style={styles.profileEmail} numberOfLines={1}>
+                {user?.email || "-"}
+              </Text>
+
+              <View style={styles.profileStatusBadge}>
+                <View style={styles.profileStatusDot} />
+                <Text style={styles.profileStatusText}>Akun Terhubung</Text>
+              </View>
+            </View>
+
+            <View style={styles.profileStatsBox}>
+              <View style={styles.profileStatItem}>
+                <Text style={styles.profileStatLabel}>Total Transaksi</Text>
+                <Text style={styles.profileStatValue}>
+                  {transactions.length} catatan
+                </Text>
+              </View>
+
+              <View style={styles.profileStatDivider} />
+
+              <View style={styles.profileStatItem}>
+                <Text style={styles.profileStatLabel}>Total Saldo</Text>
+                <Text style={styles.profileStatValue} numberOfLines={1}>
+                  {showBalance ? formatRupiah(balance) : "••••••••"}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.modalActionRow}>
+              <Pressable
+                style={styles.modalSecondaryButton}
+                onPress={() => setProfileModalVisible(false)}
+              >
+                <Text style={styles.modalSecondaryText}>Tutup</Text>
+              </Pressable>
+
+              <Pressable
+                style={styles.modalLogoutButton}
+                onPress={() => {
+                  setProfileModalVisible(false);
+                  void signOut();
+                }}
+              >
+                <Ionicons name="log-out-outline" size={18} color="#DC2626" />
+                <Text style={styles.modalLogoutText}>Keluar</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </View>
   );
 }

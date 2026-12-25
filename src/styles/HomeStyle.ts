@@ -8,16 +8,18 @@ export const styles = StyleSheet.create({
   },
 
   scrollContent: {
+    width: "100%",
+    maxWidth: 640,
+    alignSelf: "center",
     paddingHorizontal: 20,
-    paddingBottom: 40,
+    paddingBottom: 110,
   },
 
   //Header
   header: {
-    height: 90,
-    marginTop: 18,
-    marginLeft: 12,
-    marginRight: 12,
+    height: 56,
+    marginTop: 8,
+    marginBottom: 16,
 
     flexDirection: "row",
     alignItems: "center",
@@ -25,9 +27,9 @@ export const styles = StyleSheet.create({
   },
 
   logo: {
-    width: 105,
+    width: 48,
     height: 48,
-    marginLeft: 5,
+    borderRadius: 12,
   },
 
   profileButton: {
@@ -41,8 +43,6 @@ export const styles = StyleSheet.create({
 
     alignItems: "center",
     justifyContent: "center",
-
-    marginRight: 5,
   },
 
   //Greateing
@@ -100,7 +100,76 @@ export const styles = StyleSheet.create({
   summaryRow: {
     flexDirection: "row",
     gap: 12,
-    marginBottom: 28,
+    marginBottom: 16,
+  },
+
+  rateCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    marginBottom: 24,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+
+  rateLeft: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+
+  rateIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "#DCFCE7",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  rateLabel: {
+    fontSize: 12,
+    color: "#64748B",
+    marginBottom: 2,
+  },
+
+  rateValue: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+
+  rateLoadingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+
+  rateSubtext: {
+    fontSize: 13,
+    color: "#64748B",
+  },
+
+  rateErrorText: {
+    fontSize: 12,
+    color: "#DC2626",
+  },
+
+  rateRefreshButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#F0FDF4",
+    borderWidth: 1,
+    borderColor: "#BBF7D0",
+    alignItems: "center",
+    justifyContent: "center",
   },
 
   summaryCard: {
@@ -297,5 +366,184 @@ export const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#0F172A",
     textAlign: "center",
+  },
+
+  //Profile Modal
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.45)",
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 24,
+  },
+
+  profileModalCard: {
+    width: "100%",
+    maxWidth: 360,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 24,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.16,
+    shadowRadius: 24,
+    elevation: 12,
+  },
+
+  modalHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 16,
+  },
+
+  modalHeaderTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+
+  modalCloseButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "#F1F5F9",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  profileIdentity: {
+    alignItems: "center",
+    marginBottom: 18,
+  },
+
+  profileAvatarLarge: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: "#DCFCE7",
+    borderWidth: 2,
+    borderColor: "#BBF7D0",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 12,
+  },
+
+  profileAvatarInitial: {
+    fontSize: 26,
+    fontWeight: "800",
+    color: "#15803D",
+  },
+
+  profileName: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: "#0F172A",
+    marginBottom: 2,
+  },
+
+  profileEmail: {
+    fontSize: 13,
+    color: "#64748B",
+    marginBottom: 10,
+  },
+
+  profileStatusBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#DCFCE7",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+
+  profileStatusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: "#15803D",
+  },
+
+  profileStatusText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: "#15803D",
+  },
+
+  profileStatsBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F8FAFC",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    marginBottom: 18,
+  },
+
+  profileStatItem: {
+    flex: 1,
+    alignItems: "center",
+  },
+
+  profileStatDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: "#E2E8F0",
+  },
+
+  profileStatLabel: {
+    fontSize: 11,
+    color: "#64748B",
+    marginBottom: 3,
+  },
+
+  profileStatValue: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+
+  modalActionRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+
+  modalSecondaryButton: {
+    flex: 1,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: "#F1F5F9",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  modalSecondaryText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#334155",
+  },
+
+  modalLogoutButton: {
+    flex: 1,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: "#FEF2F2",
+    borderWidth: 1,
+    borderColor: "#FECACA",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+
+  modalLogoutText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#DC2626",
   },
 });

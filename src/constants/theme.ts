@@ -28,3 +28,39 @@ export const spacing = {
   xxl: 32,
 } as const;
 export const radius = { input: 12, button: 12, card: 16 } as const;
+
+export const Colors = {
+  light: {
+    text: colors.textPrimary,
+    textSecondary: colors.textSecondary,
+    background: colors.background,
+    backgroundElement: colors.surface,
+    backgroundSelected: colors.primarySoft,
+  },
+  dark: {
+    text: "#F8FAFC",
+    textSecondary: "#CBD5E1",
+    background: "#0F172A",
+    backgroundElement: "#1E293B",
+    backgroundSelected: "#334155",
+  },
+} as const;
+
+export type ThemeColor = keyof (typeof Colors)["light"];
+
+export const Fonts = {
+  mono: "monospace",
+} as const;
+
+export const Spacing = {
+  half: 2,
+  one: 4,
+  two: 8,
+  three: 12,
+  four: 16,
+  five: 24,
+  six: 32,
+} as const;
+
+export const BottomTabInset = 70;
+export const MaxContentWidth = 720;

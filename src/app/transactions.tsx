@@ -1,12 +1,15 @@
-import * as Clipboard from "expo-clipboard";
 import * as DocumentPicker from "expo-document-picker";
 import * as Haptics from "expo-haptics";
 import * as Location from "expo-location";
-import { router } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -16,21 +19,16 @@ import {
 } from "react-native";
 import TransactionItem from "../components/TransactionItem";
 import { useAuth } from "../context/AuthContext";
-import {
-  cancelSpecificNotification,
-  registerForPushNotificationsAsync,
-  scheduleDelayedReminder,
-  sendInstantLocalNotification,
-} from "../lib/notificationService";
 import { supabase } from "../lib/supabase";
-import { fetchExchangeRate } from "../services/currencyService";
+import {
+  loadTransactionAttachment,
+  saveTransactionAttachment,
+  type TransactionAttachmentMeta,
+} from "../services/transactionAttachmentService";
 import { transactionStyles as styles } from "../styles/transactionStyles";
-import type {
-  ExchangeRateResponse,
-  Transaction,
-  TransactionType,
-} from "../types/finance";
+import type { Transaction, TransactionCategory, TransactionType } from "../types/finance";
 import { formatRupiah } from "../utils/currency";
+import { calculateTransactionTotals, normalizeTransactionType } from "../utils/transactionTotals";
 
 type Filter = "all" | TransactionType;
 const filters: { value: Filter; label: string }[] = [
@@ -38,21 +36,19 @@ const filters: { value: Filter; label: string }[] = [
   { value: "income", label: "Pemasukan" },
   { value: "expense", label: "Pengeluaran" },
 ];
-
-interface DeviceAttachmentMeta {
-  receipt?: DocumentPicker.DocumentPickerAsset;
-  coords?: {
-    latitude: number;
-    longitude: number;
-    accuracy: number | null;
-  };
-}
+const categories: TransactionCategory[] = [
+  "Makanan", "Transportasi", "Belanja", "Tagihan", "Hiburan",
+  "Pendidikan", "Kesehatan", "Tabungan", "Gaji", "Lainnya",
+];
+const incomeCategories: TransactionCategory[] = ["Gaji", "Tabungan", "Lainnya"];
 
 export default function TransactionsScreen() {
-  const { user, signOut } = useAuth();
+  const { user } = useAuth();
+  const { openForm } = useLocalSearchParams<{ openForm?: string }>();
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [loadingTx, setLoadingTx] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [txError, setTxError] = useState<string | null>(null);
@@ -60,7 +56,9 @@ export default function TransactionsScreen() {
   const [title, setTitle] = useState<string>("");
   const [amount, setAmount] = useState<string>("");
   const [txType, setTxType] = useState<TransactionType>("expense");
+  const [category, setCategory] = useState<TransactionCategory>("Makanan");
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [isFormVisible, setIsFormVisible] = useState<boolean>(false);
 
   const [receiptFile, setReceiptFile] =
     useState<DocumentPicker.DocumentPickerAsset | null>(null);
@@ -68,36 +66,7 @@ export default function TransactionsScreen() {
     null,
   );
   const [loadingLocation, setLoadingLocation] = useState<boolean>(false);
-  const [deviceMetaMap, setDeviceMetaMap] = useState<
-    Record<string, DeviceAttachmentMeta>
-  >({});
-
-  const [exchangeRate, setExchangeRate] = useState<ExchangeRateResponse | null>(
-    null,
-  );
-  const [loadingRate, setLoadingRate] = useState<boolean>(true);
-  const [rateError, setRateError] = useState<string | null>(null);
-
-  // State Push & Local Notification (Modul 6)
-  const [expoPushToken, setExpoPushToken] = useState<string>("");
-  const [loadingToken, setLoadingToken] = useState<boolean>(false);
-  const [scheduledNotifId, setScheduledNotifId] = useState<string | null>(null);
-
-  useEffect(() => {
-    const loadExchangeRate = async () => {
-      try {
-        setLoadingRate(true);
-        setRateError(null);
-        const data = await fetchExchangeRate("USD");
-        setExchangeRate(data);
-      } catch (error) {
-        setRateError(error as string);
-      } finally {
-        setLoadingRate(false);
-      }
-    };
-    loadExchangeRate();
-  }, []);
+  const [deviceMetaMap, setDeviceMetaMap] = useState<Record<string, TransactionAttachmentMeta>>({});
 
   const fetchTransactions = useCallback(async () => {
     if (!user) return;
@@ -106,19 +75,35 @@ export default function TransactionsScreen() {
       const { data, error } = await supabase
         .from("transactions")
         .select("*")
+        .eq("user_id", user.id)
         .order("created_at", { ascending: false });
 
       if (error) throw error;
 
-      const formatted: Transaction[] = (data || []).map((row: any) => ({
-        id: row.id,
-        title: row.title,
-        amount: Number(row.amount),
-        type: row.type as TransactionType,
-        category: row.category || "Lainnya",
-        date: new Date(row.created_at).toLocaleDateString("id-ID"),
-      }));
+      const formatted: Transaction[] = (data || []).map((row: any) => {
+        const type = normalizeTransactionType(row.type);
+        if (!type) throw new Error(`Jenis transaksi tidak dikenali: ${row.type}`);
+        return {
+          id: row.id,
+          title: row.title,
+          amount: Math.abs(Number(row.amount)),
+          type,
+          category: row.category || "Lainnya",
+          date: row.created_at,
+        };
+      });
 
+      const attachmentEntries = await Promise.all(
+        formatted.map(async (transaction) => [
+          transaction.id,
+          await loadTransactionAttachment(user.id, transaction.id),
+        ] as const),
+      );
+      setDeviceMetaMap(
+        Object.fromEntries(
+          attachmentEntries.filter((entry): entry is readonly [string, TransactionAttachmentMeta] => Boolean(entry[1])),
+        ),
+      );
       setTransactions(formatted);
     } catch (err: any) {
       setTxError(err.message || "Gagal memuat transaksi dari cloud.");
@@ -128,9 +113,11 @@ export default function TransactionsScreen() {
     }
   }, [user]);
 
-  useEffect(() => {
-    fetchTransactions();
-  }, [fetchTransactions]);
+  useFocusEffect(
+    useCallback(() => {
+      fetchTransactions();
+    }, [fetchTransactions]),
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -178,90 +165,6 @@ export default function TransactionsScreen() {
     }
   };
 
-  const handleCopyTransaction = async (transaction: Transaction) => {
-    const meta = deviceMetaMap[transaction.id];
-    const lines = [
-      `Transaksi: ${transaction.title}`,
-      `Nominal: ${formatRupiah(transaction.amount)} (${transaction.type === "income" ? "Pemasukan" : "Pengeluaran"})`,
-      `Tanggal: ${transaction.date}`,
-    ];
-
-    if (meta?.receipt) {
-      lines.push(`Bukti Struk: ${meta.receipt.name}`);
-    }
-    if (meta?.coords) {
-      lines.push(
-        `Lokasi GPS: ${meta.coords.latitude.toFixed(5)}, ${meta.coords.longitude.toFixed(5)}`,
-      );
-    }
-
-    await Clipboard.setStringAsync(lines.join("\n"));
-    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    Alert.alert(
-      "Tersalin",
-      "Ringkasan transaksi berhasil disalin ke clipboard.",
-    );
-  };
-
-  // 3D. MODUL 6: DAFTARKAN & AMBIL EXPONENT PUSH TOKEN
-  const handleRegisterPushToken = async () => {
-    try {
-      setLoadingToken(true);
-      const token = await registerForPushNotificationsAsync();
-      if (token) {
-        setExpoPushToken(token);
-        await Haptics.notificationAsync(
-          Haptics.NotificationFeedbackType.Success,
-        );
-      }
-    } finally {
-      setLoadingToken(false);
-    }
-  };
-
-  // 3E. MODUL 6: SALIN EXPONENT PUSH TOKEN KE CLIPBOARD
-  const handleCopyPushToken = async () => {
-    if (!expoPushToken) return;
-    await Clipboard.setStringAsync(expoPushToken);
-    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    Alert.alert("Tersalin", "ExponentPushToken berhasil disalin ke clipboard.");
-  };
-
-  // 3F. MODUL 6: UJI NOTIFIKASI LOKAL INSTAN
-  const handleInstantNotif = async () => {
-    await sendInstantLocalNotification(
-      "Budgetin — Pengingat Keuangan",
-      "Jangan lupa catat pengeluaran hari ini ya!",
-      { screen: "/transactions" },
-    );
-  };
-
-  // 3G. MODUL 6: JADWALKAN PENGINGAT 5 DETIK & SIMPAN ID
-  const handleScheduleReminder = async () => {
-    const id = await scheduleDelayedReminder(
-      "Budgetin — Pengingat Terjadwal",
-      "Waktunya cek ringkasan transaksi & anggaran Anda!",
-      5,
-      { screen: "/reports" },
-    );
-    setScheduledNotifId(id);
-    Alert.alert(
-      "Pengingat Dijadwalkan",
-      "Notifikasi akan muncul dalam 5 detik. Tekan Batalkan jika ingin menghentikan.",
-    );
-  };
-
-  // 3H. MODUL 6: BATALKAN NOTIFIKASI TERJADWAL BERDASARKAN ID
-  const handleCancelReminder = async () => {
-    if (!scheduledNotifId) {
-      Alert.alert("Info", "Tidak ada pengingat terjadwal yang aktif.");
-      return;
-    }
-    await cancelSpecificNotification(scheduledNotifId);
-    setScheduledNotifId(null);
-    Alert.alert("Dibatalkan", "Pengingat terjadwal berhasil dibatalkan.");
-  };
-
   const handleAddTransaction = async () => {
     if (!user) return;
     const cleanTitle = title.trim();
@@ -285,25 +188,9 @@ export default function TransactionsScreen() {
       title: cleanTitle,
       amount: numericAmount,
       type: txType,
-      category: "Lainnya",
+      category,
       date: new Date().toLocaleDateString("id-ID"),
     };
-
-    if (currentReceipt || currentLocation) {
-      setDeviceMetaMap((prev) => ({
-        ...prev,
-        [tempId]: {
-          receipt: currentReceipt ?? undefined,
-          coords: currentLocation
-            ? {
-                latitude: currentLocation.coords.latitude,
-                longitude: currentLocation.coords.longitude,
-                accuracy: currentLocation.coords.accuracy,
-              }
-            : undefined,
-        },
-      }));
-    }
 
     const previousTransactions = [...transactions];
     setTransactions([optimisticItem, ...transactions]);
@@ -321,6 +208,7 @@ export default function TransactionsScreen() {
             title: cleanTitle,
             amount: numericAmount,
             type: txType,
+            category,
             user_id: user.id,
           },
         ])
@@ -331,21 +219,37 @@ export default function TransactionsScreen() {
 
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-      // Kirim notifikasi lokal instan saat transaksi tersimpan ke cloud
-      await sendInstantLocalNotification(
-        "Transaksi Tersimpan",
-        `${cleanTitle} (${formatRupiah(numericAmount)}) berhasil dicatat ke cloud.`,
-        { screen: "/transactions" },
-      );
-
       if (data) {
         if (currentReceipt || currentLocation) {
-          setDeviceMetaMap((prev) => {
-            const updated = { ...prev };
-            updated[data.id] = updated[tempId];
-            delete updated[tempId];
-            return updated;
-          });
+          const attachment: TransactionAttachmentMeta = {
+            receipt: currentReceipt
+              ? {
+                  name: currentReceipt.name,
+                  mimeType: currentReceipt.mimeType,
+                  size: currentReceipt.size,
+                  uri: currentReceipt.uri,
+                }
+              : undefined,
+            coords: currentLocation
+              ? {
+                  latitude: currentLocation.coords.latitude,
+                  longitude: currentLocation.coords.longitude,
+                  accuracy: currentLocation.coords.accuracy,
+                }
+              : undefined,
+          };
+
+          try {
+            const savedAttachment = await saveTransactionAttachment(user.id, data.id, attachment);
+            setDeviceMetaMap((prev) => ({ ...prev, [data.id]: savedAttachment }));
+          } catch (attachmentError) {
+            setDeviceMetaMap((prev) => ({ ...prev, [data.id]: attachment }));
+            Alert.alert(
+              "Transaksi tersimpan",
+              "Lampiran belum tersimpan permanen. Periksa ruang penyimpanan perangkat lalu coba lagi.",
+            );
+            console.warn("Lampiran transaksi gagal disimpan:", attachmentError);
+          }
         }
 
         setTransactions((prev) =>
@@ -355,14 +259,15 @@ export default function TransactionsScreen() {
                   id: data.id,
                   title: data.title,
                   amount: Number(data.amount),
-                  type: data.type as TransactionType,
-                  category: data.category || "Lainnya",
-                  date: new Date(data.created_at).toLocaleDateString("id-ID"),
+                  type: txType,
+                  category: data.category || category,
+                  date: data.created_at,
                 }
               : item,
           ),
         );
       }
+      setIsFormVisible(false);
     } catch (err: any) {
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setTransactions(previousTransactions);
@@ -375,12 +280,26 @@ export default function TransactionsScreen() {
     }
   };
 
-  const visibleTransactions =
-    filter === "all"
-      ? transactions
-      : transactions.filter((item) => item.type === filter);
+  useEffect(() => {
+    if (openForm === "1") {
+      setIsFormVisible(true);
+    }
+  }, [openForm]);
 
-  const callsign = user?.user_metadata?.callsign || user?.email || "Pengguna";
+  const visibleTransactions = transactions.filter((item) => {
+    const matchesFilter = filter === "all" || item.type === filter;
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return matchesFilter;
+    return (
+      matchesFilter &&
+      (item.title.toLowerCase().includes(query) ||
+        item.category.toLowerCase().includes(query))
+    );
+  });
+
+  const { income: incomeTotal, expense: expenseTotal } = calculateTransactionTotals(transactions);
+
+  const callsign = user?.user_metadata?.callsign || "kamu";
 
   return (
     <ScrollView
@@ -390,303 +309,130 @@ export default function TransactionsScreen() {
         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
       }
     >
-      {/* HEADER + TOMBOL LOGOUT */}
-      <View
-        style={[
-          styles.header,
-          {
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "center",
-          },
-        ]}
-      >
-        <View>
-          <Text style={styles.title}>Transaksi</Text>
-          <Text style={styles.subtitle}>Akun: {callsign}</Text>
-          <Text style={[styles.demoLabel, { color: "#15803D" }]}>
-            Cloud Sync + Native Device Access
+      <View style={styles.header}>
+        <Text style={styles.eyebrow}>KEUANGAN PRIBADI</Text>
+        <Text style={styles.title}>Transaksi</Text>
+        <Text style={styles.subtitle}>Hai, {callsign}. Catat dan pantau uangmu.</Text>
+      </View>
+
+      <View style={styles.summaryRow}>
+        <View style={[styles.summaryCard, styles.incomeSummaryCard]}>
+          <View style={styles.summaryLabelRow}>
+            <Ionicons name="arrow-down-circle-outline" size={18} color="#15803D" />
+            <Text style={styles.summaryLabel}>Pemasukan</Text>
+          </View>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={styles.summaryIncome}>
+            {formatRupiah(incomeTotal)}
           </Text>
         </View>
-
-        <Pressable
-          onPress={signOut}
-          style={{
-            backgroundColor: "#FEE2E2",
-            paddingHorizontal: 12,
-            paddingVertical: 8,
-            borderRadius: 8,
-            borderWidth: 1,
-            borderColor: "#FCA5A5",
-          }}
-        >
-          <Text style={{ color: "#DC2626", fontWeight: "700", fontSize: 12 }}>
-            Keluar
+        <View style={[styles.summaryCard, styles.expenseSummaryCard]}>
+          <View style={styles.summaryLabelRow}>
+            <Ionicons name="arrow-up-circle-outline" size={18} color="#DC2626" />
+            <Text style={styles.summaryLabel}>Pengeluaran</Text>
+          </View>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={styles.summaryExpense}>
+            {formatRupiah(expenseTotal)}
           </Text>
-        </Pressable>
+        </View>
       </View>
 
-      {/* --- KOTAK INFO API KURS (MODUL 3) --- */}
-      <View
-        style={{
-          padding: 15,
-          backgroundColor: "#e0f2fe",
-          borderRadius: 8,
-          marginBottom: 15,
-          marginHorizontal: 20,
-        }}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setIsFormVisible(true)}
+        style={({ pressed }) => [styles.addTransactionButton, pressed && { opacity: 0.85 }]}
       >
-        <Text
-          style={{
-            fontSize: 13,
-            color: "#0284c7",
-            marginBottom: 5,
-            fontWeight: "bold",
-          }}
-        >
-          Info Kurs Terkini (USD ke IDR)
+        <Ionicons name="add" size={20} color="#FFFFFF" />
+        <Text style={styles.addTransactionButtonText}>
+          Tambah transaksi
         </Text>
-        {loadingRate ? (
-          <ActivityIndicator
-            size="small"
-            color="#0284c7"
-            style={{ alignSelf: "flex-start" }}
-          />
-        ) : rateError ? (
-          <Text style={{ color: "red", fontSize: 13 }}>{rateError}</Text>
-        ) : (
-          <Text style={{ fontSize: 16, fontWeight: "bold", color: "#0369a1" }}>
-            1 USD ={" "}
-            {exchangeRate?.rates.IDR
-              ? formatRupiah(exchangeRate.rates.IDR)
-              : "-"}
-          </Text>
-        )}
-      </View>
+      </Pressable>
 
-      {/* --- KARTU NOTIFIKASI & PUSH TOKEN (MODUL 6) --- */}
-      <View
-        style={{
-          backgroundColor: "#FFFFFF",
-          marginHorizontal: 20,
-          marginBottom: 16,
-          padding: 14,
-          borderRadius: 12,
-          borderWidth: 1,
-          borderColor: "#E2E8F0",
-        }}
+      <Modal
+        visible={isFormVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setIsFormVisible(false)}
       >
-        <Text
-          style={{
-            fontSize: 14,
-            fontWeight: "700",
-            color: "#0F172A",
-            marginBottom: 8,
-          }}
+        <KeyboardAvoidingView
+          style={styles.formModalKeyboard}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          Notifikasi & Push Token
-        </Text>
-
-        {/* Baris Pendaftaran & Salin Token */}
-        <View style={{ flexDirection: "row", gap: 8, marginBottom: 8 }}>
           <Pressable
-            onPress={handleRegisterPushToken}
-            disabled={loadingToken}
-            style={{
-              flex: 1,
-              backgroundColor: "#0284C7",
-              paddingVertical: 9,
-              borderRadius: 8,
-              alignItems: "center",
-            }}
+            style={styles.formModalBackdrop}
+            onPress={() => setIsFormVisible(false)}
           >
-            <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 12 }}>
-              {loadingToken ? "Mengambil Token..." : "Ambil Push Token"}
-            </Text>
-          </Pressable>
-
-          {expoPushToken ? (
             <Pressable
-              onPress={handleCopyPushToken}
-              style={{
-                backgroundColor: "#E2E8F0",
-                paddingHorizontal: 14,
-                paddingVertical: 9,
-                borderRadius: 8,
-                justifyContent: "center",
-              }}
+              style={styles.formModalSheet}
+              onPress={(event) => event.stopPropagation()}
             >
-              <Text
-                style={{ color: "#334155", fontWeight: "700", fontSize: 12 }}
+            <View style={styles.formModalHeader}>
+              <Text style={styles.formTitle}>Catat Transaksi Baru</Text>
+              <Pressable
+                style={styles.formModalClose}
+                accessibilityRole="button"
+                accessibilityLabel="Tutup formulir transaksi"
+                onPress={() => setIsFormVisible(false)}
               >
-                Salin Token
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
+                <Ionicons name="close" size={18} color="#475569" />
+              </Pressable>
+            </View>
 
-        {expoPushToken ? (
-          <Text
-            selectable
-            numberOfLines={2}
-            style={{
-              fontSize: 11,
-              color: "#0369A1",
-              backgroundColor: "#E0F2FE",
-              padding: 8,
-              borderRadius: 6,
-              marginBottom: 10,
-            }}
-          >
-            {expoPushToken}
-          </Text>
-        ) : (
-          <Text style={{ fontSize: 11, color: "#64748B", marginBottom: 10 }}>
-            Belum terdaftar. Tekan "Ambil Push Token" di perangkat fisik.
-          </Text>
-        )}
-
-        {/* Baris Notifikasi Lokal & Terjadwal */}
-        <View style={{ flexDirection: "row", gap: 6 }}>
-          <Pressable
-            onPress={handleInstantNotif}
-            style={{
-              flex: 1,
-              backgroundColor: "#F0FDF4",
-              borderWidth: 1,
-              borderColor: "#BBF7D0",
-              paddingVertical: 8,
-              borderRadius: 8,
-              alignItems: "center",
-            }}
-          >
-            <Text style={{ color: "#15803D", fontWeight: "700", fontSize: 11 }}>
-              Notif Instan
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={handleScheduleReminder}
-            style={{
-              flex: 1,
-              backgroundColor: "#EFF6FF",
-              borderWidth: 1,
-              borderColor: "#BFDBFE",
-              paddingVertical: 8,
-              borderRadius: 8,
-              alignItems: "center",
-            }}
-          >
-            <Text style={{ color: "#1D4ED8", fontWeight: "700", fontSize: 11 }}>
-              Pengingat 5 dtk
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={handleCancelReminder}
-            style={{
-              flex: 1,
-              backgroundColor: "#FEF2F2",
-              borderWidth: 1,
-              borderColor: "#FECACA",
-              paddingVertical: 8,
-              borderRadius: 8,
-              alignItems: "center",
-            }}
-          >
-            <Text style={{ color: "#DC2626", fontWeight: "700", fontSize: 11 }}>
-              Batal Pengingat
-            </Text>
-          </Pressable>
-        </View>
-
-        {scheduledNotifId ? (
-          <Text style={{ fontSize: 10, color: "#64748B", marginTop: 6 }}>
-            ID Terjadwal Aktif: {scheduledNotifId}
-          </Text>
-        ) : null}
-      </View>
-
-      {/* --- FORM TAMBAH TRANSAKSI + FITUR DEVICE ACCESS (MODUL 5) --- */}
-      <View
-        style={{
-          backgroundColor: "#FFFFFF",
-          marginHorizontal: 20,
-          marginBottom: 16,
-          padding: 14,
-          borderRadius: 12,
-          borderWidth: 1,
-          borderColor: "#E2E8F0",
-        }}
-      >
-        <Text
-          style={{
-            fontSize: 14,
-            fontWeight: "700",
-            color: "#0F172A",
-            marginBottom: 10,
-          }}
-        >
-          Catat Transaksi Baru
-        </Text>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
 
         <TextInput
           placeholder="Judul transaksi (mis. Makan Siang / Gaji)"
+          placeholderTextColor="#94A3B8"
           value={title}
           onChangeText={setTitle}
           editable={!submitting}
-          style={{
-            backgroundColor: "#F8FAFC",
-            borderWidth: 1,
-            borderColor: "#CBD5E1",
-            borderRadius: 8,
-            paddingHorizontal: 12,
-            paddingVertical: 10,
-            marginBottom: 8,
-            fontSize: 14,
-          }}
+          style={styles.formInput}
         />
 
         <TextInput
           placeholder="Nominal (Rp)"
+          placeholderTextColor="#94A3B8"
           value={amount}
           onChangeText={setAmount}
           keyboardType="numeric"
           editable={!submitting}
-          style={{
-            backgroundColor: "#F8FAFC",
-            borderWidth: 1,
-            borderColor: "#CBD5E1",
-            borderRadius: 8,
-            paddingHorizontal: 12,
-            paddingVertical: 10,
-            marginBottom: 10,
-            fontSize: 14,
-          }}
+          style={styles.formInput}
         />
 
         {/* Pilihan Tipe Transaksi */}
-        <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>
+        <View style={styles.typePickerRow}>
           {(["expense", "income"] as TransactionType[]).map((typeOption) => (
             <Pressable
               key={typeOption}
-              onPress={() => setTxType(typeOption)}
-              style={{
-                flex: 1,
-                paddingVertical: 8,
-                borderRadius: 8,
-                alignItems: "center",
-                backgroundColor: txType === typeOption ? "#15803D" : "#F1F5F9",
+              onPress={() => {
+                setTxType(typeOption);
+                setCategory(typeOption === "income" ? "Gaji" : "Makanan");
               }}
+              style={[styles.typeOption, txType === typeOption && styles.typeOptionActive]}
             >
               <Text
-                style={{
-                  fontSize: 12,
-                  fontWeight: "600",
-                  color: txType === typeOption ? "#FFFFFF" : "#475569",
-                }}
+                style={[styles.typeOptionText, txType === typeOption && styles.typeOptionTextActive]}
               >
                 {typeOption === "expense" ? "Pengeluaran" : "Pemasukan"}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
+        <Text style={styles.fieldLabel}>Kategori</Text>
+        <View style={styles.categoryOptions}>
+          {(txType === "income" ? incomeCategories : categories.filter((item) => item !== "Gaji")).map((item) => (
+            <Pressable
+              key={item}
+              accessibilityRole="button"
+              accessibilityState={{ selected: category === item }}
+              onPress={() => setCategory(item)}
+              style={[styles.categoryOption, category === item && styles.categoryOptionActive]}
+            >
+              <Text style={[styles.categoryOptionText, category === item && styles.categoryOptionTextActive]}>
+                {item}
               </Text>
             </Pressable>
           ))}
@@ -827,17 +573,42 @@ export default function TransactionsScreen() {
         <Pressable
           onPress={handleAddTransaction}
           disabled={submitting}
-          style={{
-            backgroundColor: submitting ? "#86EFAC" : "#15803D",
-            paddingVertical: 11,
-            borderRadius: 8,
-            alignItems: "center",
-          }}
+          style={({ pressed }) => [
+            styles.submitTransactionButton,
+            submitting && { opacity: 0.65 },
+            pressed && { opacity: 0.85 },
+          ]}
         >
-          <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>
-            {submitting ? "Menyimpan..." : "+ Simpan ke Cloud"}
+          {submitting ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="checkmark-circle-outline" size={19} color="#FFFFFF" />}
+          <Text style={styles.submitTransactionButtonText}>
+            {submitting ? "Menyimpan..." : "Simpan transaksi"}
           </Text>
         </Pressable>
+            </ScrollView>
+            </Pressable>
+          </Pressable>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* PENCARIAN TRANSAKSI */}
+      <View style={styles.searchBar}>
+        <Ionicons name="search-outline" size={18} color="#64748B" />
+        <TextInput
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder="Cari judul atau kategori..."
+          placeholderTextColor="#94A3B8"
+          style={styles.searchInput}
+        />
+        {searchQuery.length > 0 && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Hapus pencarian"
+            onPress={() => setSearchQuery("")}
+          >
+            <Ionicons name="close-circle" size={18} color="#94A3B8" />
+          </Pressable>
+        )}
       </View>
 
       {/* FILTER KATEGORI */}
@@ -906,64 +677,20 @@ export default function TransactionsScreen() {
                 }
               />
 
-              {/* Baris Info Lampiran Device & Tombol Salin Clipboard */}
-              <View
-                style={{
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  marginHorizontal: 20,
-                  marginTop: -6,
-                  marginBottom: 10,
-                  paddingHorizontal: 12,
-                  paddingVertical: 6,
-                  backgroundColor: "#F1F5F9",
-                  borderBottomLeftRadius: 10,
-                  borderBottomRightRadius: 10,
-                }}
-              >
-                <View style={{ flex: 1, paddingRight: 8 }}>
-                  {meta?.receipt ? (
-                    <Text
-                      numberOfLines={1}
-                      style={{ fontSize: 11, color: "#1D4ED8" }}
-                    >
-                      Struk: {meta.receipt.name}
+              {meta && (
+                <View style={styles.attachmentSummary}>
+                  {meta.receipt && (
+                    <Text numberOfLines={1} style={styles.attachmentText}>
+                      <Ionicons name="document-text-outline" size={14} color="#0369A1" /> {meta.receipt.name}
                     </Text>
-                  ) : null}
-                  {meta?.coords ? (
-                    <Text style={{ fontSize: 11, color: "#15803D" }}>
-                      GPS: {meta.coords.latitude.toFixed(4)},{" "}
-                      {meta.coords.longitude.toFixed(4)}
+                  )}
+                  {meta.coords && (
+                    <Text style={styles.attachmentText}>
+                      <Ionicons name="location-outline" size={14} color="#15803D" /> {meta.coords.latitude.toFixed(4)}, {meta.coords.longitude.toFixed(4)}
                     </Text>
-                  ) : null}
-                  {!meta?.receipt && !meta?.coords ? (
-                    <Text style={{ fontSize: 11, color: "#64748B" }}>
-                      Tanpa lampiran perangkat
-                    </Text>
-                  ) : null}
+                  )}
                 </View>
-
-                <Pressable
-                  onPress={() => handleCopyTransaction(transaction)}
-                  style={{
-                    backgroundColor: "#E2E8F0",
-                    paddingHorizontal: 10,
-                    paddingVertical: 4,
-                    borderRadius: 6,
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      fontWeight: "700",
-                      color: "#334155",
-                    }}
-                  >
-                    Salin
-                  </Text>
-                </Pressable>
-              </View>
+              )}
             </View>
           );
         })

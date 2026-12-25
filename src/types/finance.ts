@@ -37,8 +37,6 @@ export interface DemoProfile {
 export interface ExchangeRateResponse {
   result: string;
   base_code: string;
-  rates: {
-    IDR: number;
-  };
+  rates: Record<string, number>;
   time_last_update_utc: string;
 }

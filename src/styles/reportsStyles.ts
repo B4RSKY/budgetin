@@ -6,8 +6,11 @@ export const styles = StyleSheet.create({
     backgroundColor: "#F8FAFC",
   },
   content: {
+    width: "100%",
+    maxWidth: 640,
+    alignSelf: "center",
     padding: 20,
-    paddingBottom: 32,
+    paddingBottom: 110,
   },
   headerArea: {
     flexDirection: "row",
@@ -16,8 +19,11 @@ export const styles = StyleSheet.create({
     marginBottom: 16,
   },
   headerTitleGroup: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
     gap: 8,
   },
   backButton: {
@@ -60,9 +66,28 @@ export const styles = StyleSheet.create({
     padding: 20,
     marginBottom: 16,
   },
+  bannerTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  savingsBadge: {
+    borderRadius: 999,
+    backgroundColor: "rgba(255,255,255,0.18)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  savingsBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontWeight: "700",
+  },
   bannerLabel: {
     fontSize: 12,
     color: "#DCFCE7",
+    flexShrink: 1,
   },
   bannerAmount: {
     fontSize: 26,
@@ -79,6 +104,45 @@ export const styles = StyleSheet.create({
   bannerDescription: {
     fontSize: 12,
     color: "#DCFCE7",
+  },
+  ratioCard: {
+    backgroundColor: "#FFFFFF",
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    marginBottom: 20,
+  },
+  ratioHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 12,
+  },
+  ratioTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  ratioSubtitle: {
+    fontSize: 12,
+    color: "#64748B",
+  },
+  ratioBarContainer: {
+    height: 10,
+    flexDirection: "row",
+    overflow: "hidden",
+    borderRadius: 5,
+    gap: 2,
+  },
+  ratioBarIncome: {
+    backgroundColor: "#22C55E",
+    borderRadius: 5,
+  },
+  ratioBarExpense: {
+    backgroundColor: "#F87171",
+    borderRadius: 5,
   },
   statsGrid: {
     flexDirection: "row",
@@ -141,6 +205,13 @@ export const styles = StyleSheet.create({
   categoryList: {
     gap: 12,
     paddingBottom: 20,
+  },
+  emptyCategoryCard: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 16,
+    padding: 16,
   },
   categoryCard: {
     backgroundColor: "#FFFFFF",

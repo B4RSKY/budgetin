@@ -1,11 +1,16 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Pressable, Text, View } from 'react-native';
 import { transactionStyles as styles } from '../styles/transactionStyles';
 import type { Transaction } from '../types/finance';
 
 export function formatTanggal(date: string): string {
-  const [year, month, day] = date.split('-');
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-  return `${Number(day)} ${months[Number(month) - 1] ?? ''} ${year}`;
+  const parsed = new Date(date);
+  if (Number.isNaN(parsed.getTime())) return date;
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(parsed);
 }
 
 export function formatRupiah(amount: number): string {
@@ -21,9 +26,16 @@ export default function TransactionItem({ transaction, onPress }: Props) {
       accessibilityLabel={`Detail transaksi ${transaction.title}`}
       style={({ pressed }) => [styles.transactionCard, pressed && { opacity: 0.75 }]}>
       <View style={styles.transactionTop}>
+        <View style={income ? styles.incomeTransactionIcon : styles.expenseTransactionIcon}>
+          <Ionicons
+            name={income ? 'arrow-down' : 'arrow-up'}
+            size={18}
+            color={income ? '#15803D' : '#DC2626'}
+          />
+        </View>
         <View style={styles.transactionInfo}>
-          <Text style={styles.transactionTitle}>{transaction.title}</Text>
-          <Text style={styles.transactionCategory}>{transaction.category}</Text>
+          <Text numberOfLines={1} style={styles.transactionTitle}>{transaction.title}</Text>
+          <Text numberOfLines={1} style={styles.transactionCategory}>{transaction.category}</Text>
           <Text style={styles.transactionDate}>{formatTanggal(transaction.date)}</Text>
         </View>
         <View style={styles.amountBox}>
