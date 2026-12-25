@@ -9,7 +9,7 @@ import {
   View,
 } from "react-native";
 import { AuthProvider, useAuth } from "../context/AuthContext";
-import "../lib/notificationService"; // Memastikan setNotificationHandler aktif sejak app dibuka
+import "../lib/notificationService";
 
 function RootLayoutNav() {
   const pathname = usePathname();
@@ -26,13 +26,11 @@ function RootLayoutNav() {
   const isReports = pathname === "/reports";
   const isLoginPage = pathname === "/login" || segments[0] === "login";
 
-  // Fungsi perutean payload notifikasi ke layar tujuan
   const routeFromNotificationData = (data?: Record<string, unknown>) => {
     const targetScreen = typeof data?.screen === "string" ? data.screen : "/";
     router.push(targetScreen as any);
   };
 
-  // --- ROUTE PROTECTION GUARD (MODUL 4) ---
   useEffect(() => {
     if (isLoading) return;
 
@@ -43,9 +41,7 @@ function RootLayoutNav() {
     }
   }, [user, isLoading, isLoginPage]);
 
-  // --- NOTIFICATION LIFECYCLE & ROUTING (MODUL 6) ---
   useEffect(() => {
-    // Jangan route sebelum pengecekan sesi selesai dan user sudah login
     if (isLoading || !user) return;
 
     // 1. Cold-Start: aplikasi dibuka dari kondisi mati lewat ketukan notifikasi
@@ -73,7 +69,6 @@ function RootLayoutNav() {
         routeFromNotificationData(data);
       });
 
-    // 4. Cleanup subscription agar tidak terjadi memory leak / zombie listener
     return () => {
       notificationListener.current?.remove();
       responseListener.current?.remove();

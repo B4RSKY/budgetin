@@ -78,7 +78,6 @@ export default function TransactionsScreen() {
   const [loadingRate, setLoadingRate] = useState<boolean>(true);
   const [rateError, setRateError] = useState<string | null>(null);
 
-  // State Push & Local Notification (Modul 6)
   const [expoPushToken, setExpoPushToken] = useState<string>("");
   const [loadingToken, setLoadingToken] = useState<boolean>(false);
   const [scheduledNotifId, setScheduledNotifId] = useState<string | null>(null);
@@ -203,7 +202,6 @@ export default function TransactionsScreen() {
     );
   };
 
-  // 3D. MODUL 6: DAFTARKAN & AMBIL EXPONENT PUSH TOKEN
   const handleRegisterPushToken = async () => {
     try {
       setLoadingToken(true);
@@ -219,7 +217,6 @@ export default function TransactionsScreen() {
     }
   };
 
-  // 3E. MODUL 6: SALIN EXPONENT PUSH TOKEN KE CLIPBOARD
   const handleCopyPushToken = async () => {
     if (!expoPushToken) return;
     await Clipboard.setStringAsync(expoPushToken);
@@ -227,7 +224,6 @@ export default function TransactionsScreen() {
     Alert.alert("Tersalin", "ExponentPushToken berhasil disalin ke clipboard.");
   };
 
-  // 3F. MODUL 6: UJI NOTIFIKASI LOKAL INSTAN
   const handleInstantNotif = async () => {
     await sendInstantLocalNotification(
       "Budgetin — Pengingat Keuangan",
@@ -236,7 +232,6 @@ export default function TransactionsScreen() {
     );
   };
 
-  // 3G. MODUL 6: JADWALKAN PENGINGAT 5 DETIK & SIMPAN ID
   const handleScheduleReminder = async () => {
     const id = await scheduleDelayedReminder(
       "Budgetin — Pengingat Terjadwal",
@@ -251,7 +246,6 @@ export default function TransactionsScreen() {
     );
   };
 
-  // 3H. MODUL 6: BATALKAN NOTIFIKASI TERJADWAL BERDASARKAN ID
   const handleCancelReminder = async () => {
     if (!scheduledNotifId) {
       Alert.alert("Info", "Tidak ada pengingat terjadwal yang aktif.");
@@ -331,7 +325,6 @@ export default function TransactionsScreen() {
 
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-      // Kirim notifikasi lokal instan saat transaksi tersimpan ke cloud
       await sendInstantLocalNotification(
         "Transaksi Tersimpan",
         `${cleanTitle} (${formatRupiah(numericAmount)}) berhasil dicatat ke cloud.`,
@@ -426,7 +419,7 @@ export default function TransactionsScreen() {
         </Pressable>
       </View>
 
-      {/* --- KOTAK INFO API KURS (MODUL 3) --- */}
+      {/* --- KOTAK INFO API KURS --- */}
       <View
         style={{
           padding: 15,
