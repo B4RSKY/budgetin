@@ -3,8 +3,9 @@ import * as Clipboard from "expo-clipboard";
 import * as Device from "expo-device";
 import * as Haptics from "expo-haptics";
 import * as Location from "expo-location";
+import * as Notifications from "expo-notifications";
 import { useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -18,6 +19,13 @@ import {
 } from "react-native";
 
 import { useAuth } from "../context/AuthContext";
+import {
+  cancelSpecificNotification,
+  registerForPushNotificationsAsync,
+  scheduleDailyReminder,
+  scheduleDelayedReminder,
+  sendInstantLocalNotification,
+} from "../lib/notificationService";
 import { supabase } from "../lib/supabase";
 import { fetchExchangeRate } from "../services/currencyService";
 import {
@@ -53,9 +61,15 @@ export default function ReportsScreen() {
   const [missionTitle, setMissionTitle] = useState<string>("");
   const [rewardPoints, setRewardPoints] = useState<string>("50");
 
-  // 1 API Modul 5: Location
   const [locationLabel, setLocationLabel] = useState<string | null>(null);
   const [isLocating, setIsLocating] = useState<boolean>(false);
+
+  const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
+  const [isRegisteringPush, setIsRegisteringPush] = useState<boolean>(false);
+  const [scheduledNotifId, setScheduledNotifId] = useState<string | null>(null);
+  const [lastNotificationTitle, setLastNotificationTitle] = useState<string | null>(null);
+
+  const notificationListener = useRef<Notifications.EventSubscription | null>(null);
 
   const loadExchangeRate = useCallback(async () => {
     setIsLoadingRate(true);
@@ -117,6 +131,20 @@ export default function ReportsScreen() {
     loadExchangeRate();
     loadTransactions();
     loadMissions();
+
+    notificationListener.current = Notifications.addNotificationReceivedListener(
+      (notification) => {
+        const title = notification.request.content.title ?? "Notifikasi Masuk";
+        setLastNotificationTitle(title);
+        setScheduledNotifId((prev) =>
+          prev === notification.request.identifier ? null : prev
+        );
+      }
+    );
+
+    return () => {
+      notificationListener.current?.remove();
+    };
   }, [loadExchangeRate, loadTransactions, loadMissions]);
 
   const onRefresh = async () => {
@@ -125,12 +153,116 @@ export default function ReportsScreen() {
     setRefreshing(false);
   };
 
+  const handleRegisterPushToken = async () => {
+    try {
+      setIsRegisteringPush(true);
+      const token = await registerForPushNotificationsAsync();
+      if (token) {
+        setExpoPushToken(token);
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        Alert.alert(
+          "Token Berhasil Didapat",
+          "ExponentPushToken siap digunakan untuk pengujian."
+        );
+      }
+    } catch (error: any) {
+      Alert.alert(
+        "Gagal Mengambil Token",
+        error?.message ?? "Pastikan perangkat fisik dan koneksi internet aktif."
+      );
+    } finally {
+      setIsRegisteringPush(false);
+    }
+  };
+
+  const handleCopyPushToken = async () => {
+    if (!expoPushToken) return;
+    await Clipboard.setStringAsync(expoPushToken);
+    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    Alert.alert("Tersalin", "ExponentPushToken disalin ke clipboard.");
+  };
+
+  const handleInstantLocalNotification = async () => {
+    try {
+      await sendInstantLocalNotification(
+        "Ringkasan Budgetin",
+        "Notifikasi lokal instan dari halaman Statistik berhasil dipicu!",
+        { screen: "/reports" }
+      );
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (error: any) {
+      Alert.alert(
+        "Gagal Notifikasi",
+        error?.message ?? "Tidak dapat menampilkan notifikasi lokal."
+      );
+    }
+  };
+
+  const handleScheduleReminder = async () => {
+    try {
+      const id = await scheduleDelayedReminder(
+        "Evaluasi Statistik Budgetin",
+        "Yuk cek rasio hemat dan target keuanganmu sekarang!",
+        5,
+        { screen: "/reports" }
+      );
+      setScheduledNotifId(id);
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Alert.alert(
+        "Pengingat Dijadwalkan",
+        "Notifikasi terjadwal akan muncul dalam 5 detik."
+      );
+    } catch (error: any) {
+      Alert.alert(
+        "Gagal Notifikasi",
+        error?.message ?? "Tidak dapat menjadwalkan notifikasi."
+      );
+    }
+  };
+
+  const handleScheduleDailyReminder = async () => {
+    try {
+      const id = await scheduleDailyReminder(
+        20,
+        0,
+        "Pengingat Harian Budgetin",
+        "Jangan lupa evaluasi statistik & catat keuangan hari ini!"
+      );
+      setScheduledNotifId(id);
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Alert.alert(
+        "Alarm Harian Aktif",
+        "Notifikasi akan muncul setiap hari pukul 20:00."
+      );
+    } catch (error: any) {
+      Alert.alert(
+        "Gagal Alarm Harian",
+        error?.message ?? "Tidak dapat menjadwalkan pengingat harian."
+      );
+    }
+  };
+
+  const handleCancelScheduledReminder = async () => {
+    if (!scheduledNotifId) return;
+    try {
+      await cancelSpecificNotification(scheduledNotifId);
+      setScheduledNotifId(null);
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      Alert.alert("Dibatalkan", "Notifikasi terjadwal berhasil dibatalkan.");
+    } catch {
+      Alert.alert("Gagal", "Tidak dapat membatalkan notifikasi.");
+    }
+  };
+
   const handleDetectLocation = async () => {
     try {
       setIsLocating(true);
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== "granted") {
-        Alert.alert("Izin Ditolak", "Izin akses lokasi dibutuhkan untuk menandai laporan.");
+        Alert.alert(
+          "Izin Ditolak",
+          "Izin akses lokasi dibutuhkan untuk menandai laporan."
+        );
         return;
       }
 
@@ -263,7 +395,10 @@ export default function ReportsScreen() {
 
       await Clipboard.setStringAsync(reportText);
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert("Berhasil Disalin", "Ringkasan statistik telah disalin ke clipboard.");
+      Alert.alert(
+        "Berhasil Disalin",
+        "Ringkasan statistik telah disalin ke clipboard."
+      );
     } catch {
       Alert.alert("Gagal", "Tidak dapat menyalin laporan ke clipboard.");
     }
@@ -398,28 +533,52 @@ export default function ReportsScreen() {
 
       <View style={styles.filterContainer}>
         <TouchableOpacity
-          style={[styles.filterTab, selectedPeriod === "all" && styles.activeFilterTab]}
+          style={[
+            styles.filterTab,
+            selectedPeriod === "all" && styles.activeFilterTab,
+          ]}
           onPress={() => handleSelectPeriod("all")}
         >
-          <Text style={[styles.filterText, selectedPeriod === "all" && styles.activeFilterText]}>
+          <Text
+            style={[
+              styles.filterText,
+              selectedPeriod === "all" && styles.activeFilterText,
+            ]}
+          >
             Semua
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.filterTab, selectedPeriod === "month" && styles.activeFilterTab]}
+          style={[
+            styles.filterTab,
+            selectedPeriod === "month" && styles.activeFilterTab,
+          ]}
           onPress={() => handleSelectPeriod("month")}
         >
-          <Text style={[styles.filterText, selectedPeriod === "month" && styles.activeFilterText]}>
+          <Text
+            style={[
+              styles.filterText,
+              selectedPeriod === "month" && styles.activeFilterText,
+            ]}
+          >
             Bulan Ini
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.filterTab, selectedPeriod === "week" && styles.activeFilterTab]}
+          style={[
+            styles.filterTab,
+            selectedPeriod === "week" && styles.activeFilterTab,
+          ]}
           onPress={() => handleSelectPeriod("week")}
         >
-          <Text style={[styles.filterText, selectedPeriod === "week" && styles.activeFilterText]}>
+          <Text
+            style={[
+              styles.filterText,
+              selectedPeriod === "week" && styles.activeFilterText,
+            ]}
+          >
             7 Hari Terakhir
           </Text>
         </TouchableOpacity>
@@ -427,24 +586,41 @@ export default function ReportsScreen() {
 
       <View style={styles.bannerCard}>
         <View style={styles.bannerTopRow}>
-          <Text style={styles.bannerLabel}>Selisih Bersih ({transactionCount} Transaksi)</Text>
+          <Text style={styles.bannerLabel}>
+            Selisih Bersih ({transactionCount} Transaksi)
+          </Text>
           <View style={styles.savingsBadge}>
-            <Text style={styles.savingsBadgeText}>Rasio Hemat {savingsRate}%</Text>
+            <Text style={styles.savingsBadgeText}>
+              Rasio Hemat {savingsRate}%
+            </Text>
           </View>
         </View>
 
         <Text style={styles.bannerAmount}>{formatRupiah(netBalance)}</Text>
 
         {isLoadingRate ? (
-          <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 8 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              marginBottom: 8,
+            }}
+          >
             <ActivityIndicator size="small" color="#DCFCE7" />
-            <Text style={[styles.bannerConvertedAmount, { marginBottom: 0, marginLeft: 8 }]}>
+            <Text
+              style={[
+                styles.bannerConvertedAmount,
+                { marginBottom: 0, marginLeft: 8 },
+              ]}
+            >
               Memuat kurs USD...
             </Text>
           </View>
         ) : (
           usdRate && (
-            <Text style={styles.bannerConvertedAmount}>≈ $ {netBalanceUSD} USD</Text>
+            <Text style={styles.bannerConvertedAmount}>
+              ≈ $ {netBalanceUSD} USD
+            </Text>
           )
         )}
 
@@ -480,6 +656,130 @@ export default function ReportsScreen() {
         </TouchableOpacity>
       </View>
 
+      <View style={styles.missionFormCard}>
+        <Text style={[styles.ratioTitle, { marginBottom: 8 }]}>
+          Notifikasi & Pengingat (Modul 6)
+        </Text>
+
+        {lastNotificationTitle && (
+          <Text style={{ fontSize: 12, color: "#15803D", marginBottom: 8 }}>
+            Terakhir diterima: {lastNotificationTitle}
+          </Text>
+        )}
+
+        <View style={{ flexDirection: "row", gap: 8, marginBottom: 8 }}>
+          <TouchableOpacity
+            onPress={handleInstantLocalNotification}
+            style={[
+              styles.addMissionButton,
+              { flex: 1, justifyContent: "center", backgroundColor: "#0284C7", paddingVertical: 10 },
+            ]}
+          >
+            <Ionicons name="flash-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.addMissionButtonText}>Lokal Instan</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={handleScheduleReminder}
+            style={[
+              styles.addMissionButton,
+              { flex: 1, justifyContent: "center", paddingVertical: 10 },
+            ]}
+          >
+            <Ionicons name="notifications-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.addMissionButtonText}>Pengingat 5s</Text>
+          </TouchableOpacity>
+        </View>
+
+        <TouchableOpacity
+          onPress={handleScheduleDailyReminder}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: "#4F46E5",
+            borderRadius: 10,
+            paddingVertical: 10,
+            gap: 6,
+            marginBottom: 8,
+          }}
+        >
+          <Ionicons name="alarm-outline" size={16} color="#FFFFFF" />
+          <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "600" }}>
+            Set Pengingat Harian (20:00)
+          </Text>
+        </TouchableOpacity>
+
+        {scheduledNotifId && (
+          <TouchableOpacity
+            onPress={handleCancelScheduledReminder}
+            style={{
+              backgroundColor: "#FEE2E2",
+              borderRadius: 10,
+              paddingVertical: 8,
+              alignItems: "center",
+              justifyContent: "center",
+              borderWidth: 1,
+              borderColor: "#FCA5A5",
+              marginBottom: 8,
+            }}
+          >
+            <Text style={{ fontSize: 12, color: "#DC2626", fontWeight: "600" }}>
+              Batalkan Pengingat Terjadwal
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        <TouchableOpacity
+          onPress={handleRegisterPushToken}
+          disabled={isRegisteringPush}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: "#0F172A",
+            borderRadius: 10,
+            paddingVertical: 10,
+            gap: 6,
+          }}
+        >
+          <Ionicons name="key-outline" size={16} color="#FFFFFF" />
+          <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "600" }}>
+            {isRegisteringPush
+              ? "Mengambil Token..."
+              : "Daftar Push Token (Android)"}
+          </Text>
+        </TouchableOpacity>
+
+        {expoPushToken && (
+          <TouchableOpacity
+            onPress={handleCopyPushToken}
+            style={{
+              marginTop: 8,
+              backgroundColor: "#F1F5F9",
+              borderRadius: 8,
+              padding: 8,
+              borderWidth: 1,
+              borderColor: "#CBD5E1",
+            }}
+          >
+            <Text style={{ fontSize: 11, color: "#0F172A" }} numberOfLines={2}>
+              {expoPushToken}
+            </Text>
+            <Text
+              style={{
+                fontSize: 11,
+                color: "#15803D",
+                fontWeight: "600",
+                marginTop: 4,
+              }}
+            >
+              Ketuk untuk menyalin token
+            </Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
       <View style={styles.statsGrid}>
         <View style={styles.statCard}>
           <View style={styles.statHeader}>
@@ -506,8 +806,12 @@ export default function ReportsScreen() {
           </Text>
         </View>
         <View style={styles.ratioBarContainer}>
-          <View style={[styles.ratioBarIncome, { flex: Math.max(incomeRatio, 5) }]} />
-          <View style={[styles.ratioBarExpense, { flex: Math.max(expenseRatio, 5) }]} />
+          <View
+            style={[styles.ratioBarIncome, { flex: Math.max(incomeRatio, 5) }]}
+          />
+          <View
+            style={[styles.ratioBarExpense, { flex: Math.max(expenseRatio, 5) }]}
+          />
         </View>
       </View>
 

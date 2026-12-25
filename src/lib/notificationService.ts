@@ -3,16 +3,11 @@ import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 
-// Konfigurasi agar notifikasi tetap tampil sebagai banner saat aplikasi terbuka (foreground)
 Notifications.setNotificationHandler({
   handleNotification: async (notification) => {
-    console.log(
-      "FOREGROUND NOTIFICATION:",
-      notification.request.content
-    );
+    console.log("FOREGROUND NOTIFICATION:", notification.request.content);
 
     return {
-      shouldShowAlert: true,
       shouldPlaySound: true,
       shouldSetBadge: false,
       shouldShowBanner: true,
@@ -20,17 +15,13 @@ Notifications.setNotificationHandler({
     };
   },
 });
-/**
- * 1. Validasi perangkat fisik & konfigurasi Android Notification Channel (Android 8.0+)
- * 2. Meminta izin notifikasi dari pengguna
- * 3. Mengambil ExponentPushToken unik perangkat
- */
+
 export async function registerForPushNotificationsAsync(): Promise<
   string | null
 > {
   if (!Device.isDevice) {
     alert(
-      "Gunakan perangkat fisik (HP) untuk mendapatkan Token Push. Emulator tidak mendukung remote push notification.",
+      "Gunakan perangkat fisik (HP) untuk mendapatkan Token Push. Emulator tidak mendukung remote push notification."
     );
     return null;
   }
@@ -39,7 +30,7 @@ export async function registerForPushNotificationsAsync(): Promise<
     Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
   if (Platform.OS === "android" && isExpoGo) {
     console.warn(
-      "Expo Go Android (SDK 53+) tidak mendukung remote push notification. Gunakan Development Build untuk mengambil FCM/ExpoPushToken asli.",
+      "Expo Go Android (SDK 53+) tidak mendukung remote push notification. Gunakan Development Build untuk mengambil FCM/ExpoPushToken asli."
     );
   }
 
@@ -54,7 +45,7 @@ export async function registerForPushNotificationsAsync(): Promise<
     } catch (channelError) {
       console.warn(
         "Channel notifikasi Android gagal dibuat di environment ini:",
-        channelError,
+        channelError
       );
     }
   }
@@ -78,26 +69,23 @@ export async function registerForPushNotificationsAsync(): Promise<
       Constants?.easConfig?.projectId;
 
     const pushTokenData = await Notifications.getExpoPushTokenAsync(
-      projectId ? { projectId } : undefined,
+      projectId ? { projectId } : undefined
     );
 
     return pushTokenData.data;
   } catch (error) {
     console.error("Gagal mendapatkan ExponentPushToken:", error);
     alert(
-      "Token push tidak bisa diambil di Expo Go Android. Gunakan Development Build (EAS) + konfigurasi Firebase (FCM).",
+      "Token push tidak bisa diambil di Expo Go Android. Gunakan Development Build (EAS) + konfigurasi Firebase (FCM)."
     );
     return null;
   }
 }
 
-/**
- * Notifikasi Lokal Instan (trigger: null)
- */
 export async function sendInstantLocalNotification(
   title: string,
   body: string,
-  data: Record<string, unknown> = { screen: "/transactions" },
+  data: Record<string, unknown> = { screen: "/reports" }
 ): Promise<string> {
   return await Notifications.scheduleNotificationAsync({
     content: {
@@ -110,15 +98,11 @@ export async function sendInstantLocalNotification(
   });
 }
 
-/**
- * Notifikasi Lokal Terjadwal (tertunda beberapa detik)
- * Mengembalikan notificationId agar bisa dibatalkan sebelum berbunyi
- */
 export async function scheduleDelayedReminder(
   title: string,
   body: string,
   seconds: number = 5,
-  data: Record<string, unknown> = { screen: "/transactions" },
+  data: Record<string, unknown> = { screen: "/reports" }
 ): Promise<string> {
   return await Notifications.scheduleNotificationAsync({
     content: {
@@ -135,31 +119,24 @@ export async function scheduleDelayedReminder(
   });
 }
 
-/**
- * Membatalkan satu notifikasi terjadwal berdasarkan notificationId
- */
 export async function cancelSpecificNotification(
-  notificationId: string,
+  notificationId: string
 ): Promise<void> {
   await Notifications.cancelScheduledNotificationAsync(notificationId);
 }
 
-/**
- * Notifikasi lokal berulang setiap hari pada jam tertentu.
- * hour menggunakan format 0-23, minute menggunakan format 0-59.
- */
 export async function scheduleDailyReminder(
   hour: number,
   minute: number,
   title: string = "Pengingat Budgetin",
-  body: string = "Jangan lupa catat keuanganmu hari ini!",
+  body: string = "Jangan lupa catat keuanganmu hari ini!"
 ): Promise<string> {
   return await Notifications.scheduleNotificationAsync({
     content: {
       title,
       body,
       sound: true,
-      data: { screen: "/" },
+      data: { screen: "/reports" },
     },
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.DAILY,
